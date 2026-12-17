@@ -39,7 +39,9 @@
 //	pull.go        pull and delete models, registry size check, pull screen
 //	settings.go    settings screen, sampling options, context size
 //	tools.go       the read-only local tools and the calculator
-//	editor.go      edit an attachment in nano
+//	editor.go      the Alpaca editor: open a copy, save, close
+//	alpaca.go      the built-in text editor (model, keys, view)
+//	fileutil.go    paths (~ expansion), binary check, safe save, temp copy
 //
 // Library explorer
 //

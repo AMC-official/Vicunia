@@ -97,7 +97,7 @@ func runOnce(cfg Config, host, backend, modelName, prompt string) int {
 
 	ch := make(chan OllamaGenerateRes)
 	if m.isCloud() {
-		go startGenerateCloud(ctx, backend, m.apiKey(), m.cloudBaseURL(), modelName, msgs, buildOptions(cfg, 0), nil, ch)()
+		go startGenerateCloud(ctx, backend, m.apiKey(), m.cloudBaseURL(), modelName, msgs, think, buildOptions(cfg, 0), nil, ch)()
 	} else {
 		go startGenerate(ctx, host, modelName, msgs, think, buildOptions(cfg, m.numCtxSetting()), nil, ch)()
 	}

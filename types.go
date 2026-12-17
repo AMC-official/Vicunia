@@ -44,7 +44,7 @@ func limitedReader(r io.Reader, n int64, capped bool) io.Reader {
 // can't hang the UI forever. Streaming chat builds its own request.
 var apiClient = &http.Client{Timeout: 15 * time.Second}
 
-// File extensions that are read as plain text (and can be edited in nano).
+// File extensions that are read as plain text (and can be edited in Alpaca).
 var textExts = map[string]bool{
 	".txt": true, ".md": true, ".go": true, ".c": true, ".h": true, ".py": true,
 	".js": true, ".json": true, ".sh": true, ".yaml": true, ".yml": true,
@@ -225,6 +225,7 @@ type ChatMessage struct {
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"` // tools the AI asked for in this message
 	ToolName   string     `json:"tool_name,omitempty"`  // for "Tool" messages: which tool produced the result
 	ToolCallID string     `json:"tool_call_id,omitempty"`
+	Images     []string   `json:"images,omitempty"` // base64 images attached to a "You" message
 }
 
 type Attachment struct {
@@ -255,6 +256,7 @@ const (
 	stateSelectText   // one message, full screen, in plain text, for copying part of it
 	stateSnippets     // saved prompts: insert one into the input box, or manage the list
 	stateApproveWrite // the model asked to change files: y/n before it happens
+	stateAlpaca       // the built-in text editor is open
 )
 
 // The steps of the "pull a model" screen.

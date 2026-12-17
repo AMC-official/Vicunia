@@ -55,7 +55,7 @@ func (m *model) beginReply(images []string, fresh, withTools bool) tea.Cmd {
 
 	var gen tea.Cmd
 	if m.isCloud() {
-		gen = startGenerateCloud(ctx, m.backend, m.apiKey(), m.cloudBaseURL(), m.models[m.cursor], chatMsgs, buildOptions(m.config, 0), defs, ch)
+		gen = startGenerateCloud(ctx, m.backend, m.apiKey(), m.cloudBaseURL(), m.models[m.cursor], chatMsgs, thinkPtr, buildOptions(m.config, 0), defs, ch)
 	} else {
 		gen = startGenerate(ctx, m.host, m.models[m.cursor], chatMsgs, thinkPtr, buildOptions(m.config, m.numCtxSetting()), defs, ch)
 	}

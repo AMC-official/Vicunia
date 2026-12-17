@@ -7,12 +7,17 @@
 #
 #   ./install.sh                         installs to /usr/local/bin
 #   PREFIX=$HOME/.local ./install.sh     installs to ~/.local/bin (no sudo needed)
+#
+# The manual page ollama-tui.1 goes to $MANPREFIX/share/man/man1 (default:
+# $PREFIX/share/man/man1) when it is in this folder.
 
 set -eu
 
 NAME="ollama-tui"
 PREFIX="${PREFIX:-/usr/local}"
 BINDIR="$PREFIX/bin"
+MANPREFIX="${MANPREFIX:-$PREFIX}"
+MANDIR="$MANPREFIX/share/man/man1"
 
 # Work from the folder this script lives in, wherever it was started from.
 cd "$(dirname "$0")"
@@ -59,7 +64,30 @@ $SUDO install -m 755 "$NAME" "$BINDIR/$NAME"
 
 echo "Done! You can now run '$NAME' from anywhere."
 
-# 3. Friendly notes.
+# 3. Install the manual page, when this folder has one. A missing page is not
+# a fatal error: older release archives do not carry it.
+if [ -f "$NAME.1" ]; then
+    if $SUDO mkdir -p "$MANDIR" 2>/dev/null || mkdir -p "$MANDIR" 2>/dev/null; then
+        if $SUDO install -m 644 "$NAME.1" "$MANDIR/$NAME.1" 2>/dev/null \
+            || install -m 644 "$NAME.1" "$MANDIR/$NAME.1" 2>/dev/null; then
+            echo "Installed the manual page to $MANDIR. Try: man $NAME"
+            # Rebuild the manual page index, as root only (the cache is shared).
+            if [ "$(id -u)" -eq 0 ]; then
+                if have mandb; then
+                    mandb -q >/dev/null 2>&1 || true
+                elif have makewhatis; then
+                    makewhatis "$MANPREFIX/share/man" >/dev/null 2>&1 || true
+                fi
+            fi
+        else
+            echo "Note: could not install the manual page to $MANDIR." >&2
+        fi
+    else
+        echo "Note: could not create $MANDIR, so the manual page was not installed." >&2
+    fi
+fi
+
+# 4. Friendly notes.
 case ":$PATH:" in
     *":$BINDIR:"*) ;;
     *) echo "Note: $BINDIR is not in your PATH yet." ;;

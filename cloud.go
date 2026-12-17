@@ -733,7 +733,7 @@ func streamOpenAI(r io.Reader, send func(OllamaGenerateRes) bool) error {
 
 // startGenerateCloud is startGenerate for OpenRouter / OpenAI: same channel,
 // same kind of results, so the rest of the app does not care which one it is.
-func startGenerateCloud(ctx context.Context, provider, key, base, modelID string, msgs []OllamaChatMsg, options map[string]interface{}, tools []ToolDef, ch chan OllamaGenerateRes) tea.Cmd {
+func startGenerateCloud(ctx context.Context, provider, key, base, modelID string, msgs []OllamaChatMsg, think *bool, options map[string]interface{}, tools []ToolDef, ch chan OllamaGenerateRes) tea.Cmd {
 	return func() tea.Msg {
 		defer close(ch)
 
@@ -772,6 +772,17 @@ func startGenerateCloud(ctx context.Context, provider, key, base, modelID string
 		}
 		if v, ok := options["top_k"]; ok && provider == backendOpenRouter {
 			body["top_k"] = v // OpenAI itself does not accept top_k
+		}
+		// Thinking is off by default. Tell OpenRouter/OpenAI so a reasoning
+		// model does not spend tokens on it (and return it) when the user
+		// turned it off. OpenRouter uses the reasoning object; OpenAI uses
+		// reasoning_effort. Leaving think nil keeps the provider's default.
+		if think != nil {
+			if provider == backendOpenRouter {
+				body["reasoning"] = map[string]interface{}{"enabled": *think}
+			} else if !*think {
+				body["reasoning_effort"] = "none"
+			}
 		}
 		if len(tools) > 0 {
 			body["tools"] = tools

@@ -4,6 +4,8 @@ import (
 	"charm.land/glamour/v2"
 	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
+	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -94,6 +96,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.consoleIn.Width = 10
 		}
 		m.refreshConsole()
+		// The editor sizes itself from the same window message.
+		if m.state == stateAlpaca {
+			next, cmd := m.alpaca.Update(msg)
+			if a, ok := next.(AlpacaModel); ok {
+				m.alpaca = a
+			}
+			cmds = append(cmds, cmd)
+		}
 
 		// Recreate the Glamour renderer only when the width really changed: a
 		// resize sends many size messages, and each renderer costs a lot.
@@ -175,13 +185,62 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.statusMsg = fmt.Sprintf("Attached: %s", msg.attachment.Name)
 		cmds = append(cmds, clearStatusCmd(5*time.Second))
 
-	case fileEditedMsg:
-		if msg.index >= 0 && msg.index < len(m.attachments) {
-			m.attachments[msg.index].Text = msg.text
-			m.statusMsg = "File edited and reloaded."
-			m.statusIsError = false
+	case alpacaOpenMsg:
+		m.alpaca = msg.editor.WithSize(m.width, m.height)
+		m.alpacaIndex = msg.index
+		m.state = stateAlpaca
+		m.statusMsg = ""
+		m.statusIsError = false
+		m.textarea.Blur()
+		cmds = append(cmds, msg.cmd)
+
+	case alpacaToastMsg:
+		// The editor clears its own "Saved!" note after a few seconds.
+		if m.state == stateAlpaca {
+			next, cmd := m.alpaca.Update(msg)
+			if a, ok := next.(AlpacaModel); ok {
+				m.alpaca = a
+			}
+			cmds = append(cmds, cmd)
 		}
-		m.state = stateAttachmentList
+
+	case FileSavedMsg:
+		// Keep the attachment text in step while the editor is still open.
+		if m.alpacaIndex >= 0 && m.alpacaIndex < len(m.attachments) && msg.Path == m.alpaca.Path {
+			m.attachments[m.alpacaIndex].Text = normalizeText(msg.Content, limitsOn())
+		}
+
+	case AlpacaClosedMsg:
+		switch {
+		case m.alpacaIndex >= 0 && m.alpacaIndex < len(m.attachments):
+			// A known attachment: take the text back into it.
+			if msg.Saved {
+				m.attachments[m.alpacaIndex].Text = normalizeText(msg.Content, limitsOn())
+			}
+			if m.alpaca.Path != "" {
+				os.Remove(m.alpaca.Path) // the edited copy is not needed now
+			}
+			m.state = stateAttachmentList
+			if msg.Saved {
+				m.statusMsg = "File saved and reloaded."
+			} else {
+				m.statusMsg = "Editing closed."
+			}
+		case msg.Path != "":
+			// A new file was saved, now or earlier in this editor. It goes
+			// into the Attachment Manager at once, with the saved text, and
+			// the list opens on that row.
+			m.attachSavedFile(msg.Path, msg.Content)
+		default:
+			// A new text closed without a save: there is nothing to attach,
+			// so the attach screen comes back for another try.
+			m.state = stateFileAttach
+			m.fileInput.Focus()
+			m.statusMsg = "New file was not saved."
+		}
+		m.alpaca = AlpacaModel{}
+		m.alpacaIndex = -1
+		m.statusIsError = false
 		cmds = append(cmds, clearStatusCmd(5*time.Second))
 
 	case fileErrorMsg:
@@ -231,17 +290,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.streamChan == nil || msg.ch != m.streamChan {
 			return m, nil
 		}
-		if msg.Response != "" || msg.Thinking != "" || len(msg.ToolCalls) > 0 {
+		if msg.Response != "" || (msg.Thinking != "" && m.useThinking) || (len(msg.ToolCalls) > 0 && m.useTools) {
 			m.gotOutput = true
 		}
 		if msg.Usage != nil {
 			m.addUsage(*msg.Usage)
 		}
-		if len(msg.ToolCalls) > 0 {
+		if len(msg.ToolCalls) > 0 && m.useTools {
 			m.pendingCalls = append(m.pendingCalls, msg.ToolCalls...)
 		}
 		if last := len(m.messages) - 1; last >= 0 && m.messages[last].Role == "AI" {
-			if msg.Thinking != "" {
+			if msg.Thinking != "" && m.useThinking {
 				m.liveThinkingBuilder.WriteString(msg.Thinking)
 				m.messages[last].Thinking = m.liveThinkingBuilder.String()
 			}
@@ -587,6 +646,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmds...)
 
 	case tea.KeyMsg:
+		// The Alpaca editor owns the keyboard while it is open: every key,
+		// including Ctrl+C, means what its own help bar says.
+		if m.state == stateAlpaca {
+			next, cmd := m.alpaca.Update(msg)
+			if a, ok := next.(AlpacaModel); ok {
+				m.alpaca = a
+			}
+			return m, cmd
+		}
 		// Ctrl+C keeps its own meaning on the approval screen (never write),
 		// so it goes to the exit question like everywhere else.
 		if m.state == stateApproveWrite && msg.String() != "ctrl+c" {
@@ -600,4 +668,32 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, tea.Batch(cmds...)
+}
+
+// attachSavedFile puts a file the Alpaca editor wrote into the Attachment
+// Manager and opens that list on the new row. The text comes from the disk, so
+// edits that were not saved before the editor closed are not kept.
+func (m *model) attachSavedFile(path, content string) {
+	text := content
+	if t, err := ReadEditableFile(path); err == nil {
+		text = t
+	}
+	name := filepath.Base(path)
+	for i := range m.attachments {
+		if m.attachments[i].Path == path {
+			m.attachments[i].Text = normalizeText(text, limitsOn())
+			m.attachCursor = i
+			m.state = stateAttachmentList
+			m.statusMsg = "Updated: " + name
+			return
+		}
+	}
+	m.attachments = append(m.attachments, Attachment{
+		Name: name,
+		Path: path,
+		Text: normalizeText(text, limitsOn()),
+	})
+	m.attachCursor = len(m.attachments) - 1
+	m.state = stateAttachmentList
+	m.statusMsg = "Attached: " + name
 }

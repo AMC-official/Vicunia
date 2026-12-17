@@ -104,7 +104,7 @@ func (m model) compactCmd(keep int) tea.Cmd {
 		defer cancel()
 		ch := make(chan OllamaGenerateRes)
 		if cloud {
-			go startGenerateCloud(ctx, backend, key, base, modelName, msgs, buildOptions(cfg, 0), nil, ch)()
+			go startGenerateCloud(ctx, backend, key, base, modelName, msgs, nil, buildOptions(cfg, 0), nil, ch)()
 		} else {
 			go startGenerate(ctx, host, modelName, msgs, nil, buildOptions(cfg, numCtx), nil, ch)()
 		}

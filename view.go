@@ -514,6 +514,9 @@ func (m model) View() string {
 	if m.console {
 		return m.consoleView()
 	}
+	if m.state == stateAlpaca {
+		return m.alpaca.View()
+	}
 	if m.err != nil {
 		return fmt.Sprintf("Error: %v\n", m.err)
 	}
@@ -598,9 +601,12 @@ func (m model) View() string {
 			title = "Replace Attachment (Shift+S)"
 		}
 		box := renderBoxTextBox(m)
-		content := lipgloss.JoinVertical(lipgloss.Left, aiLabelStyle.Render(title), "", grayText("Drag & drop a file or type a path."), box, "", keyHelp([][2]string{
-			{"Enter", "attach"}, {"Esc", "cancel"},
-		}, m.pageInnerWidth()))
+		content := lipgloss.JoinVertical(lipgloss.Left, aiLabelStyle.Render(title), "",
+			grayText("Drag & drop a file or type a path."),
+			grayText("No file yet? Ctrl+N starts a new one in Alpaca."),
+			box, "", keyHelp([][2]string{
+				{"Enter", "attach"}, {"Ctrl+N", "new file in Alpaca"}, {"Esc", "cancel"},
+			}, m.pageInnerWidth()))
 		return m.clampToWindow(m.pageStyle().Render(content))
 	}
 
@@ -621,7 +627,8 @@ func (m model) View() string {
 			title += m.renderScrollableList(items, m.attachCursor, m.pageInnerHeight()-8)
 			title += "\n" + keyHelp([][2]string{
 				{"↑/↓", "select"}, {"Shift+X", "delete"}, {"Shift+S", "replace"},
-				{"Shift+N", "edit in nano"}, {"Shift+V", "view image"}, {"Esc/Ctrl+S", "save & back"},
+				{"Shift+N", "edit in Alpaca"}, {"Ctrl+N", "new file"}, {"Shift+V", "view image"},
+				{"Esc/Ctrl+S", "save & back"},
 			}, m.pageInnerWidth())
 		}
 		if sl := m.statusLine(); sl != "" {

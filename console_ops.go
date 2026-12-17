@@ -193,7 +193,7 @@ func (m *model) consoleChat(prompt string) tea.Cmd {
 
 	var gen tea.Cmd
 	if m.isCloud() {
-		gen = startGenerateCloud(ctx, m.backend, m.apiKey(), m.cloudBaseURL(), name, msgs, buildOptions(m.config, 0), nil, ch)
+		gen = startGenerateCloud(ctx, m.backend, m.apiKey(), m.cloudBaseURL(), name, msgs, nil, buildOptions(m.config, 0), nil, ch)
 	} else {
 		gen = startGenerate(ctx, m.host, name, msgs, nil, buildOptions(m.config, m.numCtxSetting()), nil, ch)
 	}

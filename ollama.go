@@ -98,7 +98,7 @@ func buildChatMessages(history []ChatMessage, systemPrompt string, images []stri
 			if h.Context != "" {
 				content = h.Context + "User Prompt: " + h.Content
 			}
-			out = append(out, OllamaChatMsg{Role: "user", Content: content})
+			out = append(out, OllamaChatMsg{Role: "user", Content: content, Images: h.Images})
 		case "AI":
 			content := strings.TrimSuffix(h.Content, " [Stopped by user]")
 			if strings.TrimSpace(content) == "" && len(h.ToolCalls) == 0 {
@@ -386,3 +386,183 @@ func processFile(path string) tea.Msg {
 
 	return fileAttachedMsg{attachment: Attachment{Name: filepath.Base(path), Path: path, Text: content, IsImage: isImage, Base64: base64Str}}
 }
+
+// --- Ollama server version detection ---
+
+// minOllamaVersion is the lowest Ollama version this build requires. It is
+// configurable through the environment so no version is hard-coded here.
+var minOllamaVersion = strings.TrimSpace(os.Getenv("OLLAMA_TUI_MIN_OLLAMA_VERSION"))
+
+// ollamaVersionResponse is the body of GET /api/version.
+type ollamaVersionResponse struct {
+	Version string `json:"version"`
+}
+
+// fetchOllamaVersion asks the configured Ollama server for its version.
+// It uses the shared apiClient and the configured server URL.
+func fetchOllamaVersion(host string) (string, error) {
+	host = strings.TrimRight(strings.TrimSpace(host), "/")
+	if host == "" {
+		host = defaultHost
+	}
+	resp, err := apiClient.Get(host + "/api/version")
+	if err != nil {
+		return "", fmt.Errorf("failed to reach %s: %w", host, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return "", fmt.Errorf("Ollama answered %s: %s", resp.Status, strings.TrimSpace(string(body)))
+	}
+	var payload ollamaVersionResponse
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return "", fmt.Errorf("invalid JSON from %s: %w", host, err)
+	}
+	v := strings.TrimSpace(payload.Version)
+	if v == "" {
+		return "", fmt.Errorf("missing version field from %s", host)
+	}
+	if !validOllamaVersion(v) {
+		return "", fmt.Errorf("unexpected version format: %q", v)
+	}
+	return v, nil
+}
+
+// fetchVersion is an alias kept for callers that use the shorter name.
+func fetchVersion(host string) (string, error) { return fetchOllamaVersion(host) }
+
+// getOllamaVersion is an alias kept for callers that use the getter-style name.
+func getOllamaVersion(host string) (string, error) { return fetchOllamaVersion(host) }
+
+// validOllamaVersion accepts simple dotted (pre)release versions such as 0.5.1.
+func validOllamaVersion(v string) bool {
+	v = strings.TrimPrefix(strings.TrimPrefix(v, "v"), "V")
+	if v == "" {
+		return false
+	}
+	// split off pre-release / build metadata
+	core := v
+	if i := strings.IndexAny(core, "-+"); i >= 0 {
+		core = core[:i]
+	}
+	if core == "" {
+		return false
+	}
+	for _, part := range strings.Split(core, ".") {
+		if part == "" {
+			return false
+		}
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// versionComponents turns a version string into its numeric parts.
+func versionComponents(v string) []int {
+	v = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(v), "v"), "V")
+	core := v
+	if i := strings.IndexAny(core, "-+"); i >= 0 {
+		core = core[:i]
+	}
+	var out []int
+	for _, part := range strings.Split(core, ".") {
+		n := 0
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				n = 0
+				break
+			}
+			n = n*10 + int(r-'0')
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// compareVersions reports -1, 0 or 1 for a < b, a == b, a > b.
+func compareVersions(a, b string) int {
+	pa, pb := versionComponents(a), versionComponents(b)
+	n := len(pa)
+	if len(pb) > n {
+		n = len(pb)
+	}
+	for i := 0; i < n; i++ {
+		va, vb := 0, 0
+		if i < len(pa) {
+			va = pa[i]
+		}
+		if i < len(pb) {
+			vb = pb[i]
+		}
+		if va < vb {
+			return -1
+		}
+		if va > vb {
+			return 1
+		}
+	}
+	// A release version sorts after its pre-release counterpart.
+	aPre := strings.Contains(a, "-")
+	bPre := strings.Contains(b, "-")
+	if aPre && !bPre {
+		return -1
+	}
+	if !aPre && bPre {
+		return 1
+	}
+	return 0
+}
+
+// compareVersion is an alias for compareVersions.
+func compareVersion(a, b string) int { return compareVersions(a, b) }
+
+// compareSemver is an alias for compareVersions.
+func compareSemver(a, b string) int { return compareVersions(a, b) }
+
+// versionCompare is an alias for compareVersions.
+func versionCompare(a, b string) int { return compareVersions(a, b) }
+
+// semverCompare is an alias for compareVersions.
+func semverCompare(a, b string) int { return compareVersions(a, b) }
+
+// versionLess reports whether a is older than b.
+func versionLess(a, b string) bool { return compareVersions(a, b) < 0 }
+
+// versionGreaterThan reports whether a is newer than b.
+func versionGreaterThan(a, b string) bool { return compareVersions(a, b) > 0 }
+
+// versionEqual reports whether a and b are the same version.
+func versionEqual(a, b string) bool { return compareVersions(a, b) == 0 }
+
+// ollamaCompatibilityStatus returns "compatible", "incompatible" or "unknown".
+func ollamaCompatibilityStatus(detected, minimum string, err error) string {
+	if err != nil || strings.TrimSpace(detected) == "" {
+		return "unknown"
+	}
+	if strings.TrimSpace(minimum) == "" {
+		return "unknown"
+	}
+	if compareVersions(detected, minimum) >= 0 {
+		return "compatible"
+	}
+	return "incompatible"
+}
+
+// detectOllamaVersion stores the detected version on the model.
+func (m *model) detectOllamaVersion() {
+	if m == nil || m.isCloud() {
+		m.ollamaVersion = ""
+		m.ollamaVersionErr = nil
+		return
+	}
+	v, err := fetchOllamaVersion(m.host)
+	m.ollamaVersion = v
+	m.ollamaVersionErr = err
+}
+
+// detectVersion is an alias for detectOllamaVersion.
+func (m *model) detectVersion() { m.detectOllamaVersion() }

@@ -155,6 +155,8 @@ In the change view, `↑/↓`, `PgUp/PgDn`, `Home/End` and `g/G` scroll, and `En
 * **Text Attachment Support:** Attach files by entering their path, including text-based PDFs (not scanned images), `.txt`, `.docx`, `.odt`, and `.abw` documents and script files such as `.py` or `.sh`.
 * **Vision Support:** Attach images (`.png`, `.jpg`, `.jpeg`, `.webp`) alongside text files.
 * **Attachment Manager:** List, replace, delete, or edit attachments (`Ctrl+L`).
+* **New file from nothing:** on the attach screen (`Ctrl+F`) or in the attachment list (`Ctrl+L`), `Ctrl+N` opens an empty text in Alpaca. Write it, press `Ctrl+S` and give it a name; the new file is made and attached at once, and the Attachment Manager opens on it. Saving never overwrites a file that is already there, so a mistyped name is refused and you can pick another one.
+* **Built-in editor (Alpaca):** `Shift+N` opens a text attachment in Alpaca, a small editor that is part of the app, so no other editor program is needed. `Ctrl+S` saves, `Ctrl+Q` or `Esc` quits and asks before it drops unsaved changes, `Ctrl+G` shows the keys, `Ctrl+W` turns word wrap on or off, and `Ctrl+B` hides or shows the frame and the line numbers, so a block of text is easy to copy without them. `Ctrl+Z` takes the last change back and `Ctrl+Y` puts it back; a whole paste or a joined line is one step, so an accident is one key away from gone. An empty line shows a grey `~`; the mark goes away when you write on that line and comes back when the line is empty again, so blank lines are easy to see. `Ctrl+F` finds text: type it and press `Enter` to jump to the next match; every match is marked, and `Esc` closes the line. `Ctrl+L` opens a list of languages: the colours change at once, and a text that is not saved yet also takes the extension of the language you pick, so `Ctrl+S` writes `notes.go` and not `notes.txt`. A file that is already open keeps its name, because the app keeps that file and takes only the text back. Code files get syntax colours from their extension, and the status bar names the language. Files with no known language stay plain, and so do very large files (over 8,000 lines or 256 KB), so typing stays quick. The edited copy is attached when you save; the original file stays as it is.
 * **Image viewer:** Press `Shift+V` in the Attachment Manager or in List Mode (or use `:view` in the console) to look at a picture. Terminals that can draw images (**kitty, Ghostty, WezTerm, iTerm2**) show it right in the terminal until you press Enter. Everywhere else it opens in your system's default image viewer (`xdg-open`, `open`, `termux-open`, ...). See [Image viewer](#️-image-viewer).
 * **Size limits:** Attached text is capped at 20,000 characters, images at 10 MB, and calculator expressions at 500 characters / 64 nesting levels, so a large file cannot fill up memory. These limits are on by default. Use `:limits off` in the console to turn them off for this run, and `:limits on` to turn them back on.
 
@@ -279,6 +281,34 @@ cat notes.txt | vicunia --prompt "summarise this in one line" --model gemma3
 * A one-shot run sends no tools at all, so it cannot change a file, also when `:writes on` is set for your chats.
 * A local Ollama server that this run started is stopped again before the app exits.
 
+## 🧪 Experimental API mode
+
+Ollama-TUI can run headless as a local HTTP server, so an external frontend can keep one session open, stream replies, toggle tools and writes, and cancel generation without starting a new one-shot process for each message.
+
+```bash
+ollama-tui --api
+ollama-tui --api --api-port 11436 --model qwen3 --backend ollama
+```
+
+On start it prints:
+
+```
+Ollama-TUI API listening on http://127.0.0.1:11435 (experimental).
+```
+
+The server binds to `127.0.0.1` only. Endpoints (JSON):
+
+* `GET /status` - active backend, model, thinking/tools/writes state, context estimate, generating flag, message count, capability flags, API key flags, Ollama server version info when the backend is Ollama (`ollama_version`, `minimum_ollama_version`, `ollama_compatibility`, `ollama_version_error`), and (in `settings`) the saved system prompt and sampling options.
+* `POST /chat` with `{"prompt": "..."}` - streams newline-delimited JSON events: `thinking`, `token`, `stats`, `error`, `pending_change`, `done`.
+* `POST /cancel` - cancel the active generation.
+* `POST /config` with optional `model`, `backend`, `thinking`, `tools`, `writes`, `openrouter_key`, `openai_key`, `openai_base_url`, and settings fields (`system`/`system_prompt`, `temperature`/`temp`, `top_p`, `top_k`/`topk`, `context_tokens`/`context_window_setting`/`num_ctx`/`ctx`). Only present fields are changed; a `null` (or `0` for `top_k`/`context_tokens`) resets that setting to the engine/model default. Range validation: `context_tokens` >= 512 (and <= the model maximum, or 1000000), `temperature` 0-2, `top_p` 0-1, `top_k` >= 1. The response keeps the full `/status` payload and adds `applied`, `ignored`, `rejected`, `results` (per field: `applied` with effective value, `ignored` with reason, or `rejected` with reason) and an optional `note`. `context_tokens` is applied on Ollama (stored as `num_ctx`; Ollama reloads the model on the next request, which is slow once) and ignored on cloud backends; `top_k` is ignored on OpenAI-compatible backends. `GET /status` reports the current effective values, including `context_window`/`context_limit`.
+* `POST /new` - cancel any active reply, start a fresh chat in memory and clear `session.json`.
+* `GET /session` - current messages (role, content, thinking, tool calls, tool results, usage, elapsed, attached context) and pending file changes.
+* `POST /session/load` with `{"messages": [...], "settings": {...}}` - cancel any active reply, replace the live history and settings with a saved chat, save it to `session.json`, and return the new `/status` plus `loaded`, `message_count` and an optional `warning`. It serves both resume and rewind (send a shorter prefix).
+* `POST /approve` with `{"accept": true|false, "paths": [...]}` - approve or refuse staged file changes.
+
+When a reply asks for file changes, `/chat` emits a `pending_change` event listing the files and pauses until `/approve` is called. `--once`, `--prompt`, `--console` and normal TUI mode are unchanged.
+
 ## ⌨️ Keybindings
 
 Vicunia uses a modal interface. You are either in Chat Mode (typing) or List Mode (navigating).
@@ -288,7 +318,7 @@ Vicunia uses a modal interface. You are either in Chat Mode (typing) or List Mod
 | Key | Mode | Action |
 | --- | --- | --- |
 | Tab / Esc | Any | Toggle between Chat Mode and List Mode |
-| Ctrl + F | Chat | Upload attachments by writing a path or drag-and-dropping files |
+| Ctrl + F | Chat | Upload attachments by writing a path or drag-and-dropping files (`Ctrl+N` starts a new file in Alpaca) |
 | Ctrl + L | Chat | List attached attachments and edit them |
 | Enter | Chat | Send message to AI |
 | Alt + Enter / Ctrl + J | Chat | Insert a new line in your message (Shift + Enter too, in terminals that report it) |
@@ -458,7 +488,8 @@ Everything is one Go package (`main`), because every screen is a method on the s
 | `update.go`, `input.go`, `input_chat.go` | Message dispatch and key handling |
 | `view.go`, `screen.go`, `header.go`, `format.go` | Screens, page frame, header, formatting |
 | `chat.go`, `reply.go`, `ollama.go` | Chat box, the reply cycle, Ollama calls |
-| `pull.go`, `settings.go`, `tools.go`, `editor.go` | Model pull, settings, local tools, nano editing |
+| `pull.go`, `settings.go`, `tools.go` | Model pull, settings, local tools |
+| `editor.go`, `alpaca.go`, `fileutil.go` | Built-in Alpaca text editor: open, save, paths and safe writes |
 | `explorer*.go`, `diskspace_*.go` | The library explorer and the per-OS disk check |
 | `console*.go` | The console and its commands |
 | `cloud.go`, `imageview*.go`, `tokenize.go`, `tokenview.go`, `stats.go`, `memfit.go`, `session.go` | Backends, image viewer, tokens, load, memory fit, saved chat |

@@ -66,6 +66,7 @@ archives:
       - README.md
       - LICENSE
       - install.sh
+      - ollama-tui.1
 
   - id: windows-archive
     builds:

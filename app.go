@@ -68,6 +68,8 @@ type model struct {
 	searchMode       bool   // typing a find term in the chat history?
 	searchTerm       string // the last find term
 	searchInput      textinput.Model
+	alpaca           AlpacaModel       // the built-in text editor, when it is open
+	alpacaIndex      int               // attachment the editor works on (-1 = closed)
 	searchHits       []int             // messages that hold the term
 	searchPos        int               // which hit is marked (-1 = none)
 	missedNew        bool              // text arrived while the user reads older messages
@@ -114,6 +116,8 @@ type model struct {
 	expFreeErr       string                // why the free-space check failed ("" if it worked)
 	expMemFree       int64                 // free RAM or GPU memory, for the fit warning (0 = unknown)
 	backend          string                // backendOllama, backendOpenRouter or backendOpenAI
+	ollamaVersion    string                // detected Ollama server version (ollama backend only)
+	ollamaVersionErr error                 // last version detection error
 	cloudInfo        map[string]cloudModel // what we know about the models in the cloud list
 	filter           string                // text the model list is filtered by
 	filterMode       bool                  // typing the filter right now?
@@ -335,10 +339,6 @@ type ollamaMissingMsg struct{}
 type noModelsMsg struct{}
 type fileAttachedMsg struct{ attachment Attachment }
 type fileErrorMsg struct{ err string }
-type fileEditedMsg struct {
-	index int
-	text  string
-}
 type modelCapabilitiesMsg struct {
 	model    string // which model these capabilities belong to
 	vision   bool

@@ -233,6 +233,12 @@ func (m model) updateKeyA(msg tea.KeyMsg, cmds []tea.Cmd) (tea.Model, tea.Cmd, b
 			m.statusMsg = "Attachment cancelled."
 			m.statusIsError = false
 			return m, clearStatusCmd(5 * time.Second), true
+		case "ctrl+n":
+			// A file that does not exist yet: write it in Alpaca first.
+			m.fileInput.Reset()
+			m.fileInput.Blur()
+			m.swapIndex = -1
+			return m, newAttachment(), true
 		case "enter":
 			path := strings.TrimSpace(m.fileInput.Value())
 			m.fileInput.Reset()
@@ -280,6 +286,10 @@ func (m model) updateKeyA(msg tea.KeyMsg, cmds []tea.Cmd) (tea.Model, tea.Cmd, b
 				m.state = stateFileAttach
 				m.fileInput.Focus()
 			}
+		case "ctrl+n":
+			// Make a new text without going back to the input box first.
+			m.swapIndex = -1
+			return m, newAttachment(), true
 		case "V":
 			if len(m.attachments) > 0 {
 				a := m.attachments[m.attachCursor]
@@ -299,7 +309,7 @@ func (m model) updateKeyA(msg tea.KeyMsg, cmds []tea.Cmd) (tea.Model, tea.Cmd, b
 					m.statusIsError = true
 					cmds = append(cmds, clearStatusCmd(5*time.Second))
 				} else {
-					cmds = append(cmds, editInNano(a.Path, m.attachCursor))
+					cmds = append(cmds, editAttachment(a.Path, m.attachCursor))
 				}
 			}
 		}

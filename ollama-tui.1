@@ -1,0 +1,204 @@
+.\" Manual page for ollama-tui.
+.Dd December 14, 2026
+.Dt OLLAMA-TUI 1
+.Os
+.Sh NAME
+.Nm ollama-tui
+.Nd terminal client for Ollama, OpenRouter and OpenAI
+.Sh SYNOPSIS
+.Nm
+.Op Fl Fl once
+.Op Fl Fl prompt Ar question
+.Op Fl Fl model Ar name
+.Op Fl Fl backend Ar ollama | openrouter | openai
+.Op Fl Fl host Ar url
+.Op Fl Fl console
+.Sh DESCRIPTION
+.Nm
+is a fast, keyboard-first chat client for large language models.
+It runs fully inside the terminal.
+The program is written in Go with the Bubble Tea and Lipgloss libraries.
+It draws its own screens: no browser, no Electron, no web wrapper.
+It speaks to a local
+.Xr ollama 1
+server, to OpenRouter, and to OpenAI.
+It also accepts any server that speaks the OpenAI API, such as LM Studio or
+.Xr llama-server 1 .
+The chat history carries over when you change the backend.
+.Pp
+The interface has two modes.
+In Chat Mode you type and send messages.
+In List Mode you move through the messages with Vim-style keys.
+Replies are rendered as Markdown, and they stream in while the model writes.
+The model can use local tools.
+The read-only tools are
+.Cm calculate ,
+.Cm get_current_time ,
+.Cm list_files ,
+.Cm read_file ,
+.Cm get_file_metadata ,
+.Cm grep_search
+and
+.Cm browse_dirs .
+File changes are experimental and off by default.
+Turn them on with
+.Cm :writes on
+in the console.
+Every change stops at a staging list and waits for your answer.
+The tools stay in the folder where you started the program.
+.Pp
+You can attach text files and images.
+You can save a chat, load it again, and branch it.
+The program keeps the open chat and offers to continue it on the next run.
+A live header shows the model, the backend, the capabilities and the context
+fill.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl Fl once
+Print one answer and exit.
+No full screen is drawn.
+If text is piped into the program, that text is the question.
+.It Fl Fl prompt Ar question
+Ask one question, print the answer, and exit.
+This flag implies
+.Fl Fl once .
+.It Fl Fl model Ar name
+Use the model
+.Ar name
+for
+.Fl Fl once
+or
+.Fl Fl prompt .
+Default: the last model you picked for the backend.
+.It Fl Fl backend Ar name
+Use the backend
+.Ar name
+for this run.
+.Ar name
+is
+.Cm ollama ,
+.Cm openrouter
+or
+.Cm openai .
+Default: the backend saved in the config file.
+.It Fl Fl host Ar url
+Connect to the Ollama server at
+.Ar url .
+Default:
+.Pa http://localhost:11434 .
+See the
+.Sx EXAMPLES
+section for a remote server.
+.It Fl Fl console
+Start in console mode.
+The console accepts commands such as
+.Cm :status ,
+.Cm :tokens
+and
+.Cm :ps .
+.El
+.Pp
+In a one-shot run the answer goes to standard output.
+The thinking text, the token summary and the errors go to standard error.
+A local server that the run started is stopped again before the program exits.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev OPENROUTER_API_KEY
+API key for OpenRouter.
+This is an alternative to the key you can enter with
+.Cm Ctrl+K
+on the model screen.
+.It Ev OPENAI_API_KEY
+API key for OpenAI.
+This is an alternative to the key you can enter with
+.Cm Ctrl+K .
+.It Ev OLLAMA_HOST
+The address that the Ollama server listens on.
+Set it for the server, not for
+.Nm ,
+to let other machines connect.
+.It Ev OLLAMA_TUI_IMAGE
+Override the image protocol detection.
+The values are
+.Cm kitty ,
+.Cm iterm
+and
+.Cm off .
+.It Ev OLLAMA_MODELS
+The folder where Ollama stores models.
+The library explorer reads it to check the free disk space.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa ~/.config/ollama-tui/config.json
+Settings, prices, model preferences and saved API keys.
+The keys are stored as plain text, and only your user can read the file.
+.It Pa ~/.local/share/ollama-tui/chats/
+Saved chats, as
+.Pa .json
+files.
+.It Pa ~/.local/share/ollama-tui/trash/
+Deleted chats.
+You can put them back from the history browser with
+.Cm u ,
+or remove them for good with
+.Cm :trash empty .
+.It Pa ~/.local/share/ollama-tui/console/
+Saved console logs.
+.It Pa ~/.local/share/ollama-tui/session.json
+The chat that is open now.
+The program writes it after every reply.
+.It Pa ~/.local/share/ollama-tui/exports/
+Chats that you saved as Markdown with
+.Cm :export .
+.El
+.Sh EXAMPLES
+Start the full-screen chat with the last model you picked:
+.Bd -literal -offset indent
+$ ollama-tui
+.Ed
+.Pp
+Ask one question from a pipe, then exit:
+.Bd -literal -offset indent
+$ echo "explain this" | ollama-tui --once --model llama3.2
+.Ed
+.Pp
+Connect to an Ollama server on another machine:
+.Bd -literal -offset indent
+$ ollama-tui --host http://192.168.1.50:11434
+.Ed
+.Sh KEY BINDINGS
+Press
+.Cm Ctrl+H
+inside the program for the full keyboard cheatsheet.
+The most important keys are:
+.Bl -tag -width Ds
+.It Cm Tab
+Switch between Chat Mode and List Mode.
+.It Cm Ctrl+C
+Ask before you exit.
+.It Cm Ctrl+Y
+Turn the tools on or off for the current model.
+.It Cm Ctrl+G
+Open or close the console.
+.It Cm Ctrl+F
+Attach files.
+On that screen,
+.Cm Ctrl+N
+starts a new file in the built-in editor;
+it is attached when you save it.
+.It Cm Alt+Enter
+Add a new line to your message.
+.El
+.Pp
+In the console, type
+.Cm :writes on
+to let the model change files.
+.Sh SEE ALSO
+.Xr ollama 1 ,
+.Xr curl 1
+.Pp
+The project page:
+.Lk https://github.com/AMC-official/Ollama-tui
+.Sh AUTHORS
+.An AMC-official

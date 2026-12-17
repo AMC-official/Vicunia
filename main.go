@@ -16,6 +16,8 @@ import (
 
 func main() {
 	hostFlag := flag.String("host", defaultHost, "Ollama server URL")
+	apiFlag := flag.Bool("api", false, "start in experimental HTTP API mode")
+	apiPortFlag := flag.Int("api-port", 11435, "port for --api mode")
 	consoleFlag := flag.Bool("console", false, "start in console mode (commands such as :status, :tokens, :ps)")
 	onceFlag := flag.Bool("once", false, "print one answer and exit, with no full screen (reads stdin when it is piped)")
 	promptFlag := flag.String("prompt", "", "one question: print the answer and exit (implies --once)")
@@ -49,7 +51,7 @@ func main() {
 	// is piped in. The question and the model are read and checked here, before
 	// a server is started, so a wrong call costs no wait. The full screen is
 	// never built in this case.
-	oneShot := !*consoleFlag && (*onceFlag || *promptFlag != "" || stdinPiped())
+	oneShot := !*consoleFlag && !*apiFlag && (*onceFlag || *promptFlag != "" || stdinPiped())
 	prompt := *promptFlag
 	if oneShot {
 		// Read stdin only when something is really piped in: --once alone in a
@@ -94,6 +96,12 @@ func main() {
 		}
 		code := runOnce(cfg, host, backend, modelName, prompt)
 		// Leave the machine as we found it: stop a server this run started.
+		stopOllama(ollamaCmd)
+		os.Exit(code)
+	}
+
+	if *apiFlag {
+		code := runAPI(cfg, host, backend, *modelFlag, *apiPortFlag, ollamaCmd)
 		stopOllama(ollamaCmd)
 		os.Exit(code)
 	}
