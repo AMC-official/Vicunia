@@ -23,7 +23,12 @@ func main() {
 	promptFlag := flag.String("prompt", "", "one question: print the answer and exit (implies --once)")
 	modelFlag := flag.String("model", "", "model to use with --once / --prompt (default: the last model of the backend)")
 	backendFlag := flag.String("backend", "", "backend for --once / --prompt: ollama, openrouter or openai")
+	versionFlag := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *versionFlag {
+		fmt.Println(Version)
+		return
+	}
 
 	cfg := loadConfig()
 	// The write tools are experimental and off unless the user turned them on.
