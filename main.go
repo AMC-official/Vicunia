@@ -26,7 +26,7 @@ func main() {
 	versionFlag := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *versionFlag {
-		fmt.Println(Version)
+		fmt.Println("ollama-tui", Version)
 		return
 	}
 
