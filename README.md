@@ -3,7 +3,7 @@
 > **Rename notice:** Vicunia was formerly named `ollama-tui`.
 
 <p align="center">
-  <img src="https://github.com/AMC-official/Vicunia/raw/main/assets/vicunia-logo.svg" alt="Vicunia ASCII Icon" width="180" />
+  <img src="https://github.com/AMC-official/Vicunia/raw/main/assets/ollama-tui-logo.svg" alt="Vicunia ASCII Icon" width="180" />
 </p>
 
 <p align="center">
