@@ -11,7 +11,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AMC-official/Vicunia/releases"><img src="https://img.shields.io/github/v/release/AMC-official/Vicunia" alt="Latest release"></a>
+<a href="https://github.com/AMC-official/Vicunia/releases/latest">
+  <img src="https://img.shields.io/github/v/release/AMC-official/Vicunia?sort=semver&cacheSeconds=300" alt="Latest release">
+</a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3"></a>
 </p>
 
