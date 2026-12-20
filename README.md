@@ -26,7 +26,7 @@ Born out of a desire to ditch heavy Electron apps and web browsers, **Vicunia** 
 ### Startup
 
 <p align="center">
-  <img src="assets/vicunia-startup.png" alt="Startup Screen" width="900">
+  <img src="assets/ollama-tui-startup.png" alt="Startup Screen" width="900">
 </p>
 
 <p align="center">
@@ -40,7 +40,7 @@ Born out of a desire to ditch heavy Electron apps and web browsers, **Vicunia** 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="assets/vicunia-usage-chat-mode.png" alt="Chat Mode" width="100%">
+      <img src="assets/ollama-tui-usage-chat-mode.png" alt="Chat Mode" width="100%">
       <br>
       <i>Chat Mode: native markdown rendering, streaming responses, context meter, and attachments.</i>
     </td>
