@@ -1,21 +1,23 @@
-# Ollama-TUI 🦙💻
+# Vicunia 🦙💻
+
+> **Rename notice:** Vicunia was formerly named `ollama-tui`.
 
 <p align="center">
-  <img src="https://github.com/AMC-official/Ollama-tui/raw/main/assets/ollama-tui-logo.svg" alt="Ollama-TUI ASCII Icon" width="180" />
+  <img src="https://github.com/AMC-official/Vicunia/raw/main/assets/vicunia-logo.svg" alt="Vicunia ASCII Icon" width="180" />
 </p>
 
 <p align="center">
-<i>The official logo of Ollama-TUI.</i>
+<i>The official logo of Vicunia.</i>
 </p>
 
 <p align="center">
-  <a href="https://github.com/AMC-official/Ollama-tui/releases"><img src="https://img.shields.io/github/v/release/AMC-official/Ollama-tui" alt="Latest release"></a>
+  <a href="https://github.com/AMC-official/Vicunia/releases"><img src="https://img.shields.io/github/v/release/AMC-official/Vicunia" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3"></a>
 </p>
 
-Ollama-TUI is a fast, keyboard-first terminal client for [Ollama](https://ollama.com/) built entirely in Go. It also talks to **OpenRouter** and **OpenAI**, so one lightweight app covers your local models and the cloud ones. It focuses on responsiveness, native terminal rendering, and a workflow that feels at home in a shell rather than a browser.
+Vicunia is a fast, keyboard-first terminal client for [Ollama](https://ollama.com/) built entirely in Go. It also talks to **OpenRouter** and **OpenAI**, so one lightweight app covers your local models and the cloud ones. It focuses on responsiveness, native terminal rendering, and a workflow that feels at home in a shell rather than a browser.
 
-Born out of a desire to ditch heavy Electron apps and web browsers, **Ollama-TUI** provides a sleek, Vim-friendly, fully native chat experience right inside your terminal. Built and tested primarily on Linux and FreeBSD for maximum speed and reliability.
+Born out of a desire to ditch heavy Electron apps and web browsers, **Vicunia** provides a sleek, Vim-friendly, fully native chat experience right inside your terminal. Built and tested primarily on Linux and FreeBSD for maximum speed and reliability.
 
 > Note: AI assistants (DeepSeek and Claude) were used in the process of making this project to assist with development and iteration.
 
@@ -24,7 +26,7 @@ Born out of a desire to ditch heavy Electron apps and web browsers, **Ollama-TUI
 ### Startup
 
 <p align="center">
-  <img src="assets/ollama-tui-startup.png" alt="Startup Screen" width="900">
+  <img src="assets/vicunia-startup.png" alt="Startup Screen" width="900">
 </p>
 
 <p align="center">
@@ -38,7 +40,7 @@ Born out of a desire to ditch heavy Electron apps and web browsers, **Ollama-TUI
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="assets/ollama-tui-usage-chat-mode.png" alt="Chat Mode" width="100%">
+      <img src="assets/vicunia-usage-chat-mode.png" alt="Chat Mode" width="100%">
       <br>
       <i>Chat Mode: native markdown rendering, streaming responses, context meter, and attachments.</i>
     </td>
@@ -78,7 +80,7 @@ Born out of a desire to ditch heavy Electron apps and web browsers, **Ollama-TUI
 * **Ollama Library Explorer (local, `Ctrl+E` at model selection):** Browse the remote library, search by name (`/`), open a model and pick a tag. Each tag shows its name, parameters, quantization and size on separate lines; a value starting with `/` was read from the tag name (it may be wrong, or the name may have no such part). The marked model's whole description shows under the list (`d` opens it as a scrollable full screen). Before downloading it checks the exact size in the registry and the free disk space where Ollama stores models (`$OLLAMA_MODELS`, else `~/.ollama/models`); the free space must cover the model plus a 10% buffer, otherwise the download is blocked with "Not enough disk space. Required: …, Available: … Please free up space." until space is freed (`r` re-checks). The same check also reads the free RAM and GPU memory: if the model looks bigger than both, the confirmation says so, but you can still download (it may load with a small context). With enough space it asks for confirmation, then downloads through the normal pull screen.
 * **Capability Detection:** Automatically detects if your model supports Vision, Thinking, or Tools, and shows it in the header. Thinking and tools are **off at the start**, also for a model that supports them. Press `Ctrl+T` to let the model think and `Ctrl+Y` to let it call tools. Tools are experimental and some models answer badly with them on, so they stay off until you ask for them. Your choice is saved for that model only, so it comes back the next time you pick the same model.
 * **Remote Ollama Support:** Connect to remote servers from the command line with the `--host` argument or from the model screen with `Ctrl+H`.
-* **Auto-Server Management:** Automatically starts `ollama serve` in the background when needed, and offers to stop it when you exit (only if Ollama-TUI started it).
+* **Auto-Server Management:** Automatically starts `ollama serve` in the background when needed, and offers to stop it when you exit (only if Vicunia started it).
 
 ### 💬 Chatting
 
@@ -112,7 +114,7 @@ Every tool has a strict JSON schema: each parameter has an explicit type, a desc
 | --- | --- |
 | `calculate` | Exact math (`+ - * / % ^`, parentheses, `pi`, `e`, `sqrt`, `abs`, `round`, `floor`, `ceil`), so small models stop guessing at arithmetic |
 | `get_current_time` | Current date and time on your computer, optionally in another time zone |
-| `list_files` | Lists files and folders, limited to the folder you started Ollama-TUI in |
+| `list_files` | Lists files and folders, limited to the folder you started Vicunia in |
 | `read_file` | Reads a text file (first 20,000 characters), limited to the same folder |
 | `get_file_metadata` | Shows the size in bytes, the modification date and the creation date of one file (Windows reports the creation date; other systems say it is not reported). Use it to check whether a file is too large to read |
 | `grep_search` | Finds one exact text in the text files of a folder and its subfolders. Returns `file:line: text`, at most 20 matches, so a big project cannot fill the context |
@@ -132,7 +134,7 @@ These tools change files, so they are **off by default**. Turn them on in the co
 | `make_dir` | Creates a folder, with any missing parent folders |
 | `trash_file` | Moves a file to the `.trash/` folder in the start folder. It is never deleted: the new name has a timestamp (`main.go.20261213_1330.bak`) and the file can be put back by hand |
 
-They stay in the folder you started Ollama-TUI in, refuse hidden files and folders and symlinks, and never write more than 1 MB at a time. `trash_file` also refuses folders, the `.trash/` folder itself, a `.trash/` that is not a plain folder, and files larger than 1 MB. Every answer that asks for a change **stops first** at a staging list: one file on each line, marked `[WRITE]`, `[EDIT]`, `[APPEND]`, `[MKDIR]` or `[TRASH]`. Nothing is written until you answer.
+They stay in the folder you started Vicunia in, refuse hidden files and folders and symlinks, and never write more than 1 MB at a time. `trash_file` also refuses folders, the `.trash/` folder itself, a `.trash/` that is not a plain folder, and files larger than 1 MB. Every answer that asks for a change **stops first** at a staging list: one file on each line, marked `[WRITE]`, `[EDIT]`, `[APPEND]`, `[MKDIR]` or `[TRASH]`. Nothing is written until you answer.
 
 | Key | What it does |
 |---|---|
@@ -166,7 +168,7 @@ In the change view, `↑/↓`, `PgUp/PgDn`, `Home/End` and `g/G` scroll, and `En
 Before you build or run this, ensure you have:
 1. **Go** (1.26+ is recommended) installed.
 2. **Ollama** installed and available in your `$PATH` if you want to use local models. It's not needed if you only use OpenRouter or OpenAI.
-3. **No model is required beforehand.** If none are installed, Ollama-TUI opens the built-in Model Manager so you can download one.
+3. **No model is required beforehand.** If none are installed, Vicunia opens the built-in Model Manager so you can download one.
 
 ### 🐧 POSIX (FreeBSD, Linux, macOS) Dependencies
 
@@ -185,8 +187,8 @@ To copy text to the clipboard, the `atotto/clipboard` library requires `xclip`.
 ### 1. Clone & Build
 
 ```bash
-git clone https://github.com/AMC-official/Ollama-tui.git
-cd Ollama-tui
+git clone https://github.com/AMC-official/Vicunia.git
+cd Vicunia
 go mod tidy
 ```
 
@@ -214,57 +216,57 @@ go run .
 ### 4. Build it by yourself
 
 ```bash
-git clone https://github.com/AMC-official/Ollama-tui.git
-cd Ollama-tui
+git clone https://github.com/AMC-official/Vicunia.git
+cd Vicunia
 go mod tidy
-go build -o ollama-tui .
+go build -o vicunia .
 ```
 
 ### 5. Download a ready-made binary
 
-Prebuilt binaries for Linux, macOS, FreeBSD, OpenBSD, NetBSD and Windows are attached to every [release](https://github.com/AMC-official/Ollama-tui/releases).
+Prebuilt binaries for Linux, macOS, FreeBSD, OpenBSD, NetBSD and Windows are attached to every [release](https://github.com/AMC-official/Vicunia/releases).
 
 ---
 
 ## ☁️ Using OpenRouter or OpenAI
 
 1. Create an API key at [openrouter.ai/keys](https://openrouter.ai/keys) or [platform.openai.com/api-keys](https://platform.openai.com/api-keys).
-2. Start Ollama-TUI and, on the model screen, press `Ctrl+K`. Paste the key, then press `Ctrl+S`. (Or set `OPENROUTER_API_KEY` / `OPENAI_API_KEY` in your environment instead.)
+2. Start Vicunia and, on the model screen, press `Ctrl+K`. Paste the key, then press `Ctrl+S`. (Or set `OPENROUTER_API_KEY` / `OPENAI_API_KEY` in your environment instead.)
 3. Press `Ctrl+B` to switch to **OpenRouter** or **OpenAI**. The model list loads, and `/` filters it.
 4. Pick a model with `Enter` and chat as usual.
 
-> **Privacy:** With a cloud backend, your messages (and attached files and images) are sent to the provider you chose. Saved keys are stored as plain text in your config file (`~/.config/ollama-tui/config.json` on Linux), which only your user can read. Using the environment variables avoids storing a key at all.
+> **Privacy:** With a cloud backend, your messages (and attached files and images) are sent to the provider you chose. Saved keys are stored as plain text in your config file (`~/.config/vicunia/config.json` on Linux), which only your user can read. Using the environment variables avoids storing a key at all.
 >
-> **Cost:** OpenAI and most OpenRouter models are paid. OpenRouter's `:free` models are free but rate limited. Ollama-TUI has no price list, so you give your prices once with `:price <in> <out>` (dollars per million tokens). After that, `:cost` shows what this run cost, and `:budget 2` adds one note when the estimate passes $2. The numbers are estimates from your prices, not a bill.
+> **Cost:** OpenAI and most OpenRouter models are paid. OpenRouter's `:free` models are free but rate limited. Vicunia has no price list, so you give your prices once with `:price <in> <out>` (dollars per million tokens). After that, `:cost` shows what this run cost, and `:budget 2` adds one note when the estimate passes $2. The numbers are estimates from your prices, not a bill.
 
 ## 🌐 Connecting to a Remote Ollama Server
 
-You can run Ollama-TUI on one machine (like your phone or a laptop) and connect to an Ollama server running on another machine (like your main PC).
+You can run Vicunia on one machine (like your phone or a laptop) and connect to an Ollama server running on another machine (like your main PC).
 
 **On the server machine (the one running Ollama):**
 You must expose Ollama to your local network. By default, Ollama only listens to `localhost`. Start it with:
 ```bash
 OLLAMA_HOST=0.0.0.0 ollama serve
 ```
-**On the client machine (the one running Ollama-TUI):**
+**On the client machine (the one running Vicunia):**
 Find the server's **local IP address** (e.g., 192.168.1.50), then run:
 ```bash
-ollama-tui --host http://192.168.1.50:11434
+vicunia --host http://192.168.1.50:11434
 ```
 
-> Alternatively, run `ollama-tui` and press `Ctrl+H` on the model selection screen to enter the address.
-> If no local models are found on first launch, Ollama-TUI automatically opens the Model Manager so you can download one without leaving the application.
+> Alternatively, run `vicunia` and press `Ctrl+H` on the model selection screen to enter the address.
+> If no local models are found on first launch, Vicunia automatically opens the Model Manager so you can download one without leaving the application.
 
 ---
 
 ## 🔌 Scripts and pipes
 
-Ollama-TUI can answer one question and exit, with no full screen. Use it inside a script, a git hook or a Makefile.
+Vicunia can answer one question and exit, with no full screen. Use it inside a script, a git hook or a Makefile.
 
 ```bash
-ollama-tui --once --model qwen3 --prompt "give me three names for a cat"
-echo "explain this error: permission denied" | ollama-tui --once --model llama3.2
-cat notes.txt | ollama-tui --prompt "summarise this in one line" --model gemma3
+vicunia --once --model qwen3 --prompt "give me three names for a cat"
+echo "explain this error: permission denied" | vicunia --once --model llama3.2
+cat notes.txt | vicunia --prompt "summarise this in one line" --model gemma3
 ```
 
 * `--prompt "..."` asks one question. `--once` does the same, and also takes the question from stdin when text is piped in.
@@ -277,7 +279,7 @@ cat notes.txt | ollama-tui --prompt "summarise this in one line" --model gemma3
 
 ## ⌨️ Keybindings
 
-Ollama-TUI uses a modal interface. You are either in Chat Mode (typing) or List Mode (navigating).
+Vicunia uses a modal interface. You are either in Chat Mode (typing) or List Mode (navigating).
 
 ### Chat & List modes
 
@@ -310,7 +312,7 @@ Ollama-TUI uses a modal interface. You are either in Chat Mode (typing) or List 
 | Shift + B | List | Branch the chat from the selected message |
 | Ctrl + O | List | Open the Chat History browser |
 | Shift + V | List, Attachment Manager | View the selected image (or the newest one of the chat) |
-| Ctrl + C | Any | Always ask first, in a plain border, then exit: `y` stops the server and quits, `n` leaves it running and quits, `c` or `Esc` cancels the quit. With no server of this run the question is `Quit Ollama-TUI?`: `y` quits, `n`, `c` or `Esc` keeps the app open |
+| Ctrl + C | Any | Always ask first, in a plain border, then exit: `y` stops the server and quits, `n` leaves it running and quits, `c` or `Esc` cancels the quit. With no server of this run the question is `Quit Vicunia?`: `y` quits, `n`, `c` or `Esc` keeps the app open |
 | Esc / Enter | Error screen | Quit: the app asks first, with the same `y` / `n` / `c` answers |
 | Ctrl + G | Any | Open or close the console |
 | : | List, Model selection | Open the console |
@@ -359,7 +361,7 @@ Ollama-TUI uses a modal interface. You are either in Chat Mode (typing) or List 
 For details about your models, token usage and your machine's load, open the console. Start it with:
 
 ```bash
-ollama-tui --console
+vicunia --console
 ```
 
 or press **`:`** on the model screen (or in List Mode) or **`Ctrl+G`** anywhere, including the Settings screen. `Esc` (or `Ctrl+G` again) closes it and takes you back to where you were.
@@ -384,7 +386,7 @@ Type a command and press Enter (the leading `:` is optional, `Up`/`Down` recall 
 | `:images` | List the pictures of this chat |
 | `:view [n\|path]` | Show a picture: by number (see `:images`), by file path, or the newest one |
 | `:copy` | Copy the last AI reply to the clipboard |
-| `:export [name]` | Save the chat as a Markdown file in `~/.local/share/ollama-tui/exports/` |
+| `:export [name]` | Save the chat as a Markdown file in `~/.local/share/vicunia/exports/` |
 | `:set [key value]` | Show or change `temp`, `top_p`, `top_k` or `ctx` (`default` clears one). Saved like the Settings screen, with the same limits |
 | `:system [text]` | Show, set or clear (`:system clear`) the system prompt |
 | `:limits [on\|off]` | Size caps for attachments, files read by tools and calculator expressions. On by default; `:limits off` turns them off for this run, `:limits on` turns them back on, `:limits` alone shows the state |
@@ -396,7 +398,7 @@ Type a command and press Enter (the leading `:` is optional, `Up`/`Down` recall 
 | `:switch <name>` | Switch to another model (a part of the name is enough) |
 | `:start` | Start the local Ollama server |
 | `:stop` | Stop the reply that is being generated |
-| `:kill` | Stop the Ollama server, if Ollama-TUI started it |
+| `:kill` | Stop the Ollama server, if Vicunia started it |
 | `:save [name]` | Save this console log as a `.json` file |
 | `:logs` | Show where chats and console logs are saved, and the latest files |
 | `:trash [restore\|empty]` | Deleted chats: list them, put one back (`restore`, a part of the name is enough) or empty the folder for good (`empty`) |
@@ -405,7 +407,7 @@ Type a command and press Enter (the leading `:` is optional, `Up`/`Down` recall 
 
 ### 🎨 About the token colours
 
-Every model has its own tokenizer and Ollama-TUI has none, so the colours come in two kinds:
+Every model has its own tokenizer and Vicunia has none, so the colours come in two kinds:
 
 * **The reply** of a `:chat <prompt>`: one streamed chunk is (almost always) one token, so these boundaries are real.
 * **Text that was only sent** (system prompt, your messages, attached files): cut with a rough imitation of a BPE tokenizer. The sizes are estimates, close for English text. When the server reported a count for the last reply, `:chat` shows it next to the estimate.
@@ -420,7 +422,7 @@ Images are not counted: each one costs the model extra tokens. Saved console log
 | WezTerm, iTerm2, mintty | Drawn inline (iTerm2 image protocol) |
 | anything else, tmux, screen | Opened in the default viewer: `xdg-open` / `gio open` (Linux, FreeBSD), `open` (macOS), `termux-open` (Termux), `wslview` (WSL), `start` (Windows) |
 
-Pictures are shrunk to at most 1800 pixels before they are sent to the terminal. WebP is drawn inline by WezTerm and iTerm2; in kitty and Ghostty it opens in the default viewer unless you build with `go get golang.org/x/image/webp && go build -tags webp`. On FreeBSD install `xdg-utils` for the default viewer. Set `OLLAMA_TUI_IMAGE=kitty`, `iterm` or `off` to override the detection (for example over SSH, or inside tmux with passthrough enabled).
+Pictures are shrunk to at most 1800 pixels before they are sent to the terminal. WebP is drawn inline by WezTerm and iTerm2; in kitty and Ghostty it opens in the default viewer unless you build with `go get golang.org/x/image/webp && go build -tags webp`. On FreeBSD install `xdg-utils` for the default viewer. Set `VICUNIA_IMAGE=kitty`, `iterm` or `off` to override the detection (for example over SSH, or inside tmux with passthrough enabled).
 
 ### 📊 Live load in the header
 
@@ -428,11 +430,11 @@ Press **`Alt+H`** in Chat Mode to show or hide the CPU, RAM, swap (only when it 
 
 ## 💾 Where things are stored
 
-* **Settings and keys:** `config.json` in your user config folder (`~/.config/ollama-tui/` on Linux).
-* **Saved chats:** `~/.local/share/ollama-tui/chats/` (chats saved by older versions are moved there automatically).
-* **Deleted chats:** `~/.local/share/ollama-tui/trash/`. `u` in the history browser puts the newest one back; `:trash empty` removes them for good.
-* **Saved console logs:** `~/.local/share/ollama-tui/console/`, as `.json` files with the log lines, the model and the token totals.
-* **The open chat:** `~/.local/share/ollama-tui/session.json`, written after every reply so the next run can offer it back.
+* **Settings and keys:** `config.json` in your user config folder (`~/.config/vicunia/` on Linux).
+* **Saved chats:** `~/.local/share/vicunia/chats/` (chats saved by older versions are moved there automatically).
+* **Deleted chats:** `~/.local/share/vicunia/trash/`. `u` in the history browser puts the newest one back; `:trash empty` removes them for good.
+* **Saved console logs:** `~/.local/share/vicunia/console/`, as `.json` files with the log lines, the model and the token totals.
+* **The open chat:** `~/.local/share/vicunia/session.json`, written after every reply so the next run can offer it back.
 
 ## 🧪 Development & Tests
 
