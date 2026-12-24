@@ -7,7 +7,7 @@
 > command, config folder, data folder and module path keep the old
 > `ollama-tui` name so existing installs keep working. Ollama is still a
 > supported backend; the rename only changes the client name.
->>>>>>> 21b79af (llamacpp support and huggingface pull feature)
+
 
 <p align="center">
   <img src="https://github.com/AMC-official/Vicunia/raw/main/assets/ollama-tui-logo.svg" alt="Vicunia ASCII Icon" width="180" />
@@ -24,9 +24,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3"></a>
 </p>
 
-<<<<<<< HEAD
 Vicunia is a fast, keyboard-first terminal client for [Ollama](https://ollama.com/) built entirely in Go. It also talks to **OpenRouter** and **OpenAI**, so one lightweight app covers your local models and the cloud ones. It focuses on responsiveness, native terminal rendering, and a workflow that feels at home in a shell rather than a browser.
-=======
+
 Vicunia is a fast, keyboard-first terminal client for local and hosted language models, built entirely in Go. It talks to **[Ollama](https://ollama.com/)**, **llama.cpp** (through its local `llama-server`), **OpenRouter** and **OpenAI**, so one lightweight app covers local and cloud models. It focuses on responsiveness, native terminal rendering, and a workflow that feels at home in a shell rather than a browser.
 
 ## Backends and model sources
