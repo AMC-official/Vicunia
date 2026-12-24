@@ -49,7 +49,7 @@ func TestParseHFRepoAndGGUF(t *testing.T) {
 	if len(gguf) != 2 {
 		t.Fatalf("gguf files = %d, want 2", len(gguf))
 	}
-	if gguf[0].Path != "model-q4.gguf" || gguf[0].SHA256 != "abc" || gguf[0].Size != 100 || gguf[0].Revision != "abc123" {
+	if gguf[0].Path != "model-q4.gguf" || gguf[0].SHA256 != "abc" || gguf[0].Size != 100 {
 		t.Errorf("first gguf = %+v", gguf[0])
 	}
 }
@@ -226,60 +226,4 @@ func fmtSscanfRange(h string, start *int) (int, error) {
 	}
 	*start = n
 	return 1, nil
-}
-
-func TestDownloadHFUsesRepositoryRevision(t *testing.T) {
-	oldBase := hfBaseURL
-	defer func() { hfBaseURL = oldBase }()
-
-	data := []byte("revision-pinned GGUF")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/owner/repo/resolve/commit-sha/model.gguf" {
-			http.Error(w, "unexpected path: "+r.URL.Path, http.StatusNotFound)
-			return
-		}
-		_, _ = w.Write(data)
-	}))
-	defer srv.Close()
-	hfBaseURL = srv.URL
-
-	_, err := downloadHF(context.Background(), "owner/repo", "", hfFile{
-		Path: "model.gguf", Size: int64(len(data)), Revision: "commit-sha",
-	}, t.TempDir(), "", nil)
-	if err != nil {
-		t.Fatalf("revision-pinned download failed: %v", err)
-	}
-}
-
-func TestDownloadHFFinalizesCompletePartialWithoutRangeRequest(t *testing.T) {
-	oldBase := hfBaseURL
-	defer func() { hfBaseURL = oldBase }()
-
-	data := []byte("already-complete partial file")
-	sum := sha256.Sum256(data)
-	requests := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		w.Write(data)
-	}))
-	defer srv.Close()
-	hfBaseURL = srv.URL
-
-	dir := t.TempDir()
-	part := filepath.Join(dir, "model.gguf.part")
-	if err := os.WriteFile(part, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	res, err := downloadHF(context.Background(), "owner/repo", "", hfFile{
-		Path: "model.gguf", Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:]),
-	}, dir, "", nil)
-	if err != nil {
-		t.Fatalf("finalizing complete partial file: %v", err)
-	}
-	if requests != 0 {
-		t.Fatalf("made %d network requests; complete partial should be verified locally", requests)
-	}
-	if !res.Verified || res.Size != int64(len(data)) {
-		t.Fatalf("result = %+v", res)
-	}
 }

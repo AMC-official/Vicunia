@@ -241,11 +241,12 @@ func parseCPTime(out string) (cpuTimes, bool) {
 	if len(fields) < 5 {
 		return cpuTimes{}, false
 	}
-	total, ok := sumUint(fields[:5])
-	idle, ok2 := sumUint(fields[4:5])
-	if !ok || !ok2 {
+	fields = fields[:5] // the five counters, in order
+	total, ok := sumUint(fields)
+	if !ok {
 		return cpuTimes{}, false
 	}
+	idle, _ := strconv.ParseUint(fields[4], 10, 64) // sumUint checked every field
 	return cpuTimes{total: total, idle: idle}, true
 }
 
@@ -296,26 +297,19 @@ func parseFreeBSDMemory(out string) (total, used uint64) {
 		vals[strings.TrimSpace(name)] = n
 	}
 	page := vals["hw.pagesize"]
-	if page == 0 {
-		return 0, 0
+	active, activeOK := vals["vm.stats.vm.v_active_count"]
+	wire, wireOK := vals["vm.stats.vm.v_wire_count"]
+	if page == 0 || !activeOK || !wireOK {
+		return 0, 0 // do not guess: an unknown used value is worse than none
 	}
-	if pages := vals["vm.stats.vm.v_page_count"]; pages > 0 {
-		total = pages * page
-	} else {
+	total = vals["vm.stats.vm.v_page_count"] * page
+	if total == 0 {
 		total = vals["hw.physmem"]
 	}
 	if total == 0 {
 		return 0, 0
 	}
-	active, activeOK := vals["vm.stats.vm.v_active_count"]
-	wire, wireOK := vals["vm.stats.vm.v_wire_count"]
-	if !activeOK || !wireOK {
-		return 0, 0 // do not guess: an unknown used value is worse than none
-	}
-	used = (active + wire) * page
-	if used > total {
-		used = total
-	}
+	used = min((active+wire)*page, total)
 	return total, used
 }
 

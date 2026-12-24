@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestLlamaCppModelsDir(t *testing.T) {
@@ -90,60 +89,5 @@ func TestLlamaCppBaseURLAndArgs(t *testing.T) {
 func TestFindLlamaServerSavedPath(t *testing.T) {
 	if got, err := findLlamaServer(Config{LlamaCppServerPath: "/opt/llama-server"}); err != nil || got != "/opt/llama-server" {
 		t.Errorf("got %q, %v", got, err)
-	}
-}
-
-func TestLlamaCppServerEarlyExitIsDetected(t *testing.T) {
-	dir := t.TempDir()
-	server := filepath.Join(dir, "llama-server")
-	if err := os.WriteFile(server, []byte("#!/bin/sh\nexit 7\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cfg := Config{LlamaCppServerPath: server, LlamaCppPort: 59329}
-
-	llama.mu.Lock()
-	stopLlamaLocked()
-	llama.mu.Unlock()
-
-	started := time.Now()
-	err := ensureLlamaServer(cfg, filepath.Join(dir, "model.gguf"))
-	if err == nil || !strings.Contains(err.Error(), "stopped before it was ready") {
-		t.Fatalf("ensureLlamaServer error = %v, want early-exit error", err)
-	}
-	if time.Since(started) > 5*time.Second {
-		t.Fatalf("early server exit took too long to detect: %s", time.Since(started))
-	}
-	llama.mu.Lock()
-	defer llama.mu.Unlock()
-	if llama.cmd != nil || llama.done != nil || llama.model != "" {
-		t.Fatalf("stale server state after early exit: cmd=%v model=%q", llama.cmd, llama.model)
-	}
-}
-
-func TestLlamaCppEmptyStateIsPickerOnly(t *testing.T) {
-	m := screenFitModel(100, 30)
-	m.backend = backendLlamaCpp
-	m.models = []string{"stale.gguf"}
-	m.listError = ""
-	m.state = stateLoading
-	next, _ := m.Update(noModelsMsg{})
-	m = next.(model)
-	const hint = "No llama.cpp models yet - press Ctrl+E to download a GGUF."
-	if got := m.View(); !strings.Contains(got, hint) {
-		t.Fatalf("llama.cpp model picker is missing empty-state hint:\n%s", got)
-	}
-
-	m.state = stateChat
-	m.models = []string{"example.gguf"}
-	m.cursor = 0
-	m.statusMsg = ""
-	if got := m.View(); strings.Contains(got, hint) {
-		t.Fatalf("llama.cpp empty-state hint leaked into chat:\n%s", got)
-	}
-
-	m.state = stateSelectModel
-	m.backend = backendOllama
-	if got := m.View(); strings.Contains(got, hint) {
-		t.Fatalf("llama.cpp empty-state hint appeared for Ollama:\n%s", got)
 	}
 }

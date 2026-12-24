@@ -121,7 +121,6 @@ func llamacppArgs(cfg Config, modelPath string) []string {
 type llamaServer struct {
 	mu    sync.Mutex
 	cmd   *exec.Cmd
-	done  chan error // receives the single Wait result; closed after the process exits
 	model string
 }
 
@@ -147,33 +146,17 @@ func ensureLlamaServer(cfg Config, modelPath string) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("could not start llama-server: %w", err)
 	}
-	done := make(chan error, 1)
 	llama.cmd = cmd
-	llama.done = done
 	llama.model = modelPath
-	// Wait must run exactly once. Apart from reaping the child, this gives the
-	// readiness loop a reliable way to notice an early process exit; ProcessState
-	// is not populated until Wait has been called.
-	go func() {
-		done <- cmd.Wait()
-		close(done)
-	}()
 
 	deadline := time.Now().Add(llamacppReadyWait)
 	for time.Now().Before(deadline) {
-		select {
-		case waitErr := <-done:
-			llama.cmd = nil
-			llama.done = nil
-			llama.model = ""
-			if waitErr != nil {
-				return fmt.Errorf("llama-server stopped before it was ready: %w", waitErr)
-			}
-			return fmt.Errorf("llama-server stopped before it was ready")
-		default:
-		}
 		if llamacppReachable(cfg) {
 			return nil
+		}
+		if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
+			stopLlamaLocked()
+			return fmt.Errorf("llama-server stopped before it was ready")
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
@@ -183,31 +166,23 @@ func ensureLlamaServer(cfg Config, modelPath string) error {
 
 // stopLlamaLocked stops the server process. The caller holds the mutex.
 func stopLlamaLocked() {
-	cmd := llama.cmd
-	done := llama.done
-	if cmd == nil || cmd.Process == nil {
+	if llama.cmd == nil || llama.cmd.Process == nil {
 		llama.cmd = nil
-		llama.done = nil
 		llama.model = ""
 		return
 	}
-	_ = cmd.Process.Signal(os.Interrupt)
-	if done != nil {
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			_ = cmd.Process.Kill()
-			// The waiter owns Wait. Give it a moment to reap the killed child.
-			select {
-			case <-done:
-			case <-time.After(time.Second):
-			}
-		}
-	} else {
-		_ = cmd.Process.Kill()
+	_ = llama.cmd.Process.Signal(os.Interrupt)
+	done := make(chan struct{})
+	go func() {
+		_ = llama.cmd.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		_ = llama.cmd.Process.Kill()
 	}
 	llama.cmd = nil
-	llama.done = nil
 	llama.model = ""
 }
 

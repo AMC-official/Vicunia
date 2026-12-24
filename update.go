@@ -145,12 +145,12 @@ func (m model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.models = nil
 		m.cursor = 0
 		m.state = stateSelectModel
-		if m.isLlamaCpp() {
-			m.statusMsg = "No llama.cpp models yet - press Ctrl+E to download a GGUF."
-		} else {
+		// An empty llama.cpp list gets its own note on the model screen (see
+		// view.go): a status message here would also show under the chat input.
+		if !m.isLlamaCpp() {
 			m.statusMsg = "No models installed yet - press Ctrl+P to pull one."
+			m.statusIsError = false
 		}
-		m.statusIsError = false
 
 	case ollamaStartedMsg:
 		if m.isCloud() {

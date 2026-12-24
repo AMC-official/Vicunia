@@ -31,10 +31,9 @@ var hfHTTPClient = &http.Client{}
 
 // hfFile is one file inside a repository.
 type hfFile struct {
-	Path     string
-	Size     int64  // 0 = unknown
-	SHA256   string // from LFS metadata; "" = unknown
-	Revision string // repository commit returned by the Hub API
+	Path   string
+	Size   int64  // 0 = unknown
+	SHA256 string // from LFS metadata; "" = unknown
 }
 
 // hfRepo is a model repository.
@@ -72,7 +71,7 @@ func parseHFRepo(data []byte) (hfRepo, error) {
 		if strings.TrimSpace(s.RFilename) == "" {
 			continue
 		}
-		f := hfFile{Path: s.RFilename, Size: s.Size, Revision: raw.SHA}
+		f := hfFile{Path: s.RFilename, Size: s.Size}
 		if s.LFS != nil {
 			f.SHA256 = strings.ToLower(strings.TrimSpace(s.LFS.SHA256))
 			if f.Size == 0 {
@@ -230,9 +229,6 @@ func downloadHF(ctx context.Context, repoID, revision string, f hfFile, destDir,
 	if strings.TrimSpace(repoID) == "" || strings.TrimSpace(f.Path) == "" {
 		return hfDownloaded{}, fmt.Errorf("missing repository or file name")
 	}
-	if strings.TrimSpace(revision) == "" {
-		revision = f.Revision
-	}
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return hfDownloaded{}, fmt.Errorf("could not create %s: %w", destDir, err)
 	}
@@ -252,17 +248,11 @@ func downloadHF(ctx context.Context, repoID, revision string, f hfFile, destDir,
 	if st, err := os.Stat(partPath); err == nil {
 		offset = st.Size()
 	}
-	if f.Size > 0 && offset == f.Size {
-		// A previous run may have finished writing but stopped before hashing
-		// and renaming. Verify the complete partial file locally; requesting
-		// bytes=f.Size- would normally receive HTTP 416 and strand the file.
-		return finalizeHFDownload(partPath, finalPath, f)
-	}
-	if f.Size > 0 && offset > f.Size {
-		// The partial file cannot belong to this revision/size. Start cleanly.
-		if err := os.Truncate(partPath, 0); err != nil {
-			return hfDownloaded{}, fmt.Errorf("could not reset the partial download: %w", err)
-		}
+	if offset > 0 && f.Size > 0 && offset == f.Size {
+		// A previous run wrote the whole file but did not finish verifying.
+	} else if offset > 0 {
+		// Keep the partial file and ask for the rest.
+	} else {
 		offset = 0
 	}
 
@@ -349,20 +339,14 @@ func downloadHF(ctx context.Context, repoID, revision string, f hfFile, destDir,
 		return hfDownloaded{}, err
 	}
 
-	return finalizeHFDownload(partPath, finalPath, hfFile{Path: f.Path, Size: total, SHA256: f.SHA256})
-}
-
-// finalizeHFDownload verifies a completed .part file and atomically promotes
-// it to the final name. It is also used when a previous run downloaded every
-// byte but did not reach the verification/rename step.
-func finalizeHFDownload(partPath, finalPath string, f hfFile) (hfDownloaded, error) {
 	st, err := os.Stat(partPath)
 	if err != nil {
 		return hfDownloaded{}, err
 	}
-	if f.Size > 0 && st.Size() != f.Size {
-		return hfDownloaded{}, fmt.Errorf("download is incomplete: got %d of %d bytes", st.Size(), f.Size)
+	if total > 0 && st.Size() != total {
+		return hfDownloaded{}, fmt.Errorf("download is incomplete: got %d of %d bytes", st.Size(), total)
 	}
+
 	sum, err := fileSHA256(partPath)
 	if err != nil {
 		return hfDownloaded{}, err
@@ -371,7 +355,7 @@ func finalizeHFDownload(partPath, finalPath string, f hfFile) (hfDownloaded, err
 	if f.SHA256 != "" {
 		if !strings.EqualFold(sum, f.SHA256) {
 			// A corrupt file must never look like a good one.
-			_ = os.Remove(partPath)
+			os.Remove(partPath)
 			return hfDownloaded{}, fmt.Errorf("integrity check failed: sha256 %s, expected %s", sum, f.SHA256)
 		}
 		verified = true
@@ -408,7 +392,7 @@ type hfImportResult struct {
 // toOllama is true, checks the registration, and only then removes the source
 // (unless the user keeps it). onStatus reports import steps; it may be nil.
 func hfFetchAndImport(ctx context.Context, cfg Config, host, repoID string, f hfFile, dest, token string, toOllama bool, progress downloadProgress, onStatus func(string)) (hfImportResult, error) {
-	res, err := downloadHF(ctx, repoID, f.Revision, f, dest, token, progress)
+	res, err := downloadHF(ctx, repoID, "", f, dest, token, progress)
 	if err != nil {
 		return hfImportResult{}, err
 	}

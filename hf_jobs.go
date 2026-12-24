@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -54,14 +53,8 @@ func (j *hfJob) finish(res hfImportResult, err error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			// Cancellation is a terminal user action, not a failed download.
-			j.Err = ""
-			j.Status = "cancelled"
-		} else {
-			j.Err = err.Error()
-			j.Status = "error"
-		}
+		j.Err = err.Error()
+		j.Status = "error"
 	} else {
 		j.Path = res.Download.Path
 		j.Model = res.Model
@@ -194,17 +187,16 @@ func (s *hfJobStore) cancel(id string) bool {
 	if j == nil {
 		return false
 	}
-	// Keep the finished check, cancellation and status update under one lock.
-	// Otherwise finish() could win between the check and setStatus(), causing
-	// a completed job to be relabelled as cancelled.
 	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.Finished {
+	cancel := j.cancel
+	finished := j.Finished
+	j.mu.Unlock()
+	if finished {
 		return false
 	}
-	if j.cancel != nil {
-		j.cancel()
+	if cancel != nil {
+		cancel()
 	}
-	j.Status = "cancelled"
+	j.setStatus("cancelled")
 	return true
 }

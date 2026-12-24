@@ -979,6 +979,10 @@ func (m model) View() string {
 				title += "Press Ctrl+R to try again (it starts Ollama if needed), or Ctrl+H to use another host.\n"
 				title += grayText("If Ollama is not running, start it in another terminal: ollama serve") + "\n"
 			}
+		case m.isLlamaCpp():
+			// Only this screen, and only while the list is empty: the chat
+			// screen below the input must not show this note.
+			title += "No llama.cpp models yet - press Ctrl+E to download a GGUF.\n"
 		case m.isCloud():
 			title += "(no models found)\n"
 		default:
