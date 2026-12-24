@@ -8,6 +8,7 @@ and the versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- FreeBSD: RAM use no longer counts the UFS buffer cache or the reclaimable part of the ZFS ARC.
 - Long list entries are cut with "…" instead of wrapping and hiding the picked row.
 - The picked list row no longer shifts one column.
 - The chat area now fills the window and follows the real height of the status area.

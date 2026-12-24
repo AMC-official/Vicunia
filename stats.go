@@ -32,9 +32,11 @@ type GPUStat struct {
 // formatted text.
 //
 // MemUsed is memory that cannot be reused without paging or swapping. On Linux
-// that is MemTotal-MemAvailable. On FreeBSD it is active+wired pages: cached,
-// inactive, laundry and free pages can all be reused, so they are not counted
-// as used. Both definitions try to answer the same question.
+// that is MemTotal-MemAvailable. On FreeBSD it is active+wired pages, less the
+// file cache held in wired memory (the UFS buffer cache, and the part of the
+// ZFS ARC that the kernel can give back): cached, inactive, laundry
+// and free pages can all be reused, so they are not counted as used. Both
+// definitions try to answer the same question.
 type SystemStats struct {
 	CPU       float64 // percent, -1 if unknown
 	Cores     int
@@ -126,7 +128,7 @@ func readSystemStats(prev cpuTimes, withGPU bool) (SystemStats, cpuTimes) {
 		// Named output ("name: value") so the order of the values never
 		// matters. The error is ignored on purpose: sysctl still prints the
 		// names it knows when one is missing.
-		if out, _ := runCmd("sysctl", "hw.physmem", "hw.pagesize", "vm.stats.vm.v_page_count", "vm.stats.vm.v_active_count", "vm.stats.vm.v_wire_count"); out != "" {
+		if out, _ := runCmd("sysctl", "hw.physmem", "hw.pagesize", "vm.stats.vm.v_page_count", "vm.stats.vm.v_active_count", "vm.stats.vm.v_wire_count", "vfs.bufspace", "kstat.zfs.misc.arcstats.size", "kstat.zfs.misc.arcstats.c_min"); out != "" {
 			s.MemTotal, s.MemUsed = parseFreeBSDMemory(out)
 		}
 		if out, _ := runCmd("swapinfo", "-k"); out != "" {
@@ -272,7 +274,15 @@ func cpuPercent(prev, cur cpuTimes) float64 {
 // FreeBSD page classes are free, active, inactive, laundry, wired and (on some
 // versions) cache. Active pages are in use by userland, wired pages are in use
 // by the kernel. Inactive, laundry, cache and free pages can all be reused, so
-// only active+wired counts as used. Counting cache or laundry as used, or
+// only active+wired counts as used.
+//
+// The UFS buffer cache (vfs.bufspace, in bytes) is taken off wired, as htop
+// does: it is file cache, not memory that programs hold.
+//
+// The ZFS ARC (the file cache) is counted inside wired, but it shrinks when
+// programs need the memory, down to arcstats.c_min. That reclaimable part is
+// taken off, as htop does. Without ZFS those two names are missing and nothing
+// is subtracted. Counting cache or laundry as used, or
 // subtracting only free+inactive from the total, overstates real memory use.
 //
 // The total is the VM's managed memory (v_page_count*pagesize), not hw.physmem:
@@ -309,8 +319,15 @@ func parseFreeBSDMemory(out string) (total, used uint64) {
 	if total == 0 {
 		return 0, 0
 	}
-	used = min((active+wire)*page, total)
-	return total, used
+	wired := wire * page
+	wired -= min(vals["vfs.bufspace"], wired)
+	used = active*page + wired
+	arc, arcMin := vals["kstat.zfs.misc.arcstats.size"], vals["kstat.zfs.misc.arcstats.c_min"]
+	// Without c_min the floor is unknown, so nothing is subtracted.
+	if arcMin > 0 && arc > arcMin {
+		used -= min(arc-arcMin, used)
+	}
+	return total, min(used, total)
 }
 
 // parseSwapinfo reads the output of `swapinfo -k` (1K blocks).

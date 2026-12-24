@@ -253,3 +253,35 @@ func TestSystemStatsReport(t *testing.T) {
 		t.Errorf("unexpected inline text %q", inline)
 	}
 }
+
+// The ZFS ARC sits inside wired memory. Only the part above c_min is free for
+// programs to take back.
+func TestParseFreeBSDMemoryZFSARC(t *testing.T) {
+	const base = "hw.pagesize: 4096\nvm.stats.vm.v_page_count: 2000000\nvm.stats.vm.v_active_count: 200000\nvm.stats.vm.v_wire_count: 800000\n"
+	const all = uint64(1000000 * 4096)
+	for _, tt := range []struct {
+		name, arc string
+		want      uint64
+	}{
+		{"no ZFS", "", all},
+		{"above the floor", "kstat.zfs.misc.arcstats.size: 2000000000\nkstat.zfs.misc.arcstats.c_min: 500000000\n", all - 1500000000},
+		{"below the floor", "kstat.zfs.misc.arcstats.size: 400000000\nkstat.zfs.misc.arcstats.c_min: 500000000\n", all},
+		{"floor unknown", "kstat.zfs.misc.arcstats.size: 2000000000\n", all},
+		{"bigger than used", "kstat.zfs.misc.arcstats.size: 90000000000\nkstat.zfs.misc.arcstats.c_min: 1\n", 0},
+	} {
+		if _, used := parseFreeBSDMemory(base + tt.arc); used != tt.want {
+			t.Errorf("%s: used = %d, want %d", tt.name, used, tt.want)
+		}
+	}
+}
+
+// The UFS buffer cache is taken off wired memory, never off active memory.
+func TestParseFreeBSDMemoryUFSBufspace(t *testing.T) {
+	const base = "hw.pagesize: 4096\nvm.stats.vm.v_page_count: 2000000\nvm.stats.vm.v_active_count: 200000\nvm.stats.vm.v_wire_count: 800000\n"
+	if _, used := parseFreeBSDMemory(base + "vfs.bufspace: 500000000\n"); used != 1000000*4096-500000000 {
+		t.Errorf("used = %d, want active+wired less bufspace", used)
+	}
+	if _, used := parseFreeBSDMemory(base + "vfs.bufspace: 90000000000\n"); used != 200000*4096 {
+		t.Errorf("used = %d, want only the active pages", used)
+	}
+}
