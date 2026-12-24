@@ -1,13 +1,9 @@
 # Vicunia 🦙💻
 
-<<<<<<< HEAD
-> **Rename notice:** Vicunia was formerly named `ollama-tui`.
-=======
 > **Official name:** Vicunia. The project was formerly called Ollama-TUI. The
 > command, config folder, data folder and module path keep the old
 > `ollama-tui` name so existing installs keep working. Ollama is still a
 > supported backend; the rename only changes the client name.
-
 
 <p align="center">
   <img src="https://github.com/AMC-official/Vicunia/raw/main/assets/ollama-tui-logo.svg" alt="Vicunia ASCII Icon" width="180" />
@@ -23,8 +19,6 @@
 </a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3"></a>
 </p>
-
-Vicunia is a fast, keyboard-first terminal client for [Ollama](https://ollama.com/) built entirely in Go. It also talks to **OpenRouter** and **OpenAI**, so one lightweight app covers your local models and the cloud ones. It focuses on responsiveness, native terminal rendering, and a workflow that feels at home in a shell rather than a browser.
 
 Vicunia is a fast, keyboard-first terminal client for local and hosted language models, built entirely in Go. It talks to **[Ollama](https://ollama.com/)**, **llama.cpp** (through its local `llama-server`), **OpenRouter** and **OpenAI**, so one lightweight app covers local and cloud models. It focuses on responsiveness, native terminal rendering, and a workflow that feels at home in a shell rather than a browser.
 
@@ -111,35 +105,6 @@ The token is kept in its own file next to the config (`hf_token`, mode 0600).
 It is not in `config.json` and not in the OS keyring (no extra dependency).
 It is never logged or returned by the API.
 
-## HTTP API (experimental, local only)
-
-The API listens on `127.0.0.1` only and has **no authentication**. It is meant
-for local scripts. The new endpoints share the TUI's own code:
-
-| Endpoint | Method | What it does |
-| --- | --- | --- |
-| `/backends` | GET | Active backend, available backends, llama-server state, busy, download state |
-| `/backend` | POST | Switch backend (`{"backend":"llamacpp"}`); `cancel:true` stops a running reply first |
-| `/llamacpp/models` | GET | List GGUF files and their size/loaded state |
-| `/llamacpp/load` | POST | Select and start `llama-server` for `{"model":"x.gguf"}` |
-| `/llamacpp/unload` | POST | Stop the `llama-server` Vicunia started |
-| `/llamacpp/model` | DELETE | Delete `?model=x.gguf` (same safety checks as the TUI) |
-| `/hf/repo` | POST/GET | Inspect `{"repo":"owner/name"}` and list GGUF files |
-| `/hf/download` | POST | Start `{"repo","file","dest","to_ollama","keep_source"}`; returns a job id |
-| `/hf/status` | GET | One job (`?id=`) or all jobs |
-| `/hf/cancel` | POST | Cancel `?id=` |
-| `/hf/auth` | GET/POST | Token configured/source; set `{"token":"..."}` or `{"clear":true}` |
-
-`/config` accepts the llama.cpp fields as `llamacpp_dir`, `llamacpp_server`,
-`llamacpp_port`, `llamacpp_ctx` and `llamacpp_gpu_layers`. `/status` now also
-reports backend and llama-server state.
-
-`--api` mode uses the same server and endpoints, so it has full parity without
-the TUI. Shutdown stops any `llama-server` Vicunia started.
-
-Live tests run only with a build tag: `go test -tags integration -run TestLiveHF -v`.
->>>>>>> 21b79af (llamacpp support and huggingface pull feature)
-
 Born out of a desire to ditch heavy Electron apps and web browsers, **Vicunia** provides a sleek, Vim-friendly, fully native chat experience right inside your terminal. Built and tested primarily on Linux and FreeBSD for maximum speed and reliability.
 
 > Note: AI assistants (DeepSeek and Claude) were used in the process of making this project to assist with development and iteration.
@@ -193,7 +158,10 @@ Born out of a desire to ditch heavy Electron apps and web browsers, **Vicunia** 
 
 ### 🧠 Backends & models
 
-* **Ollama, OpenRouter and OpenAI:** Cycle between them with `Ctrl+B` on the model screen. Your chat history carries over when you switch.
+* **Ollama, llama.cpp, OpenRouter and OpenAI:** Cycle between them with `Ctrl+B` on the model screen. Your chat history carries over when you switch.
+* **llama.cpp:** Put GGUF files in the configured model folder, install `llama-server`, and load one model at a time. Vicunia starts and stops the server it manages.
+* **Hugging Face GGUF downloads:** Press `Ctrl+E` on the model screen and choose Hugging Face. Pick a repository and GGUF file, choose a destination, and download with resume and streamed progress. Gated repositories need `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN`.
+* **Ollama GGUF import:** A Hugging Face GGUF downloaded through the Ollama backend is imported through `ollama create`; the source file is removed only after the import is verified and `:keep-gguf off`.
 * **Cloud models:** Hundreds of models through OpenRouter (including free `:free` ones) and OpenAI's chat models, with live streaming, vision, tools and reasoning text.
 * **API key screen:** Press `Ctrl+K` to add your keys (masked while you type). The `OPENROUTER_API_KEY` and `OPENAI_API_KEY` environment variables work too.
 * **Any OpenAI-compatible server:** The same screen has an **OpenAI base URL** field. Point it at LM Studio, `llama-server`, vLLM or another server that speaks the OpenAI API (for example `http://localhost:1234/v1`) and its models appear in the OpenAI list. A key is only sent when you set one. Leave the field empty to use `api.openai.com`.
@@ -292,8 +260,9 @@ In the change view, `↑/↓`, `PgUp/PgDn`, `Home/End` and `g/G` scroll, and `En
 
 Before you build or run this, ensure you have:
 1. **Go** (1.26+ is recommended) installed.
-2. **Ollama** installed and available in your `$PATH` if you want to use local models. It's not needed if you only use OpenRouter or OpenAI.
-3. **No model is required beforehand.** If none are installed, Vicunia opens the built-in Model Manager so you can download one.
+2. **Ollama** installed and available in your `$PATH` if you want to use the Ollama backend.
+3. **llama-server** installed and available in your `$PATH`, or configured with `:cpp-server /path/to/llama-server`, if you want to use the llama.cpp backend.
+4. **No model is required beforehand.** If none are installed, Vicunia opens the built-in Model Manager so you can download one.
 
 ### 🐧 POSIX (FreeBSD, Linux, macOS) Dependencies
 
@@ -396,7 +365,7 @@ cat notes.txt | vicunia --prompt "summarise this in one line" --model gemma3
 
 * `--prompt "..."` asks one question. `--once` does the same, and also takes the question from stdin when text is piped in.
 * `--model NAME` picks the model. Without it, the app uses the last model you picked for that backend.
-* `--backend ollama|openrouter|openai` picks the backend for this run.
+* `--backend ollama|llamacpp|openrouter|openai` picks the backend for this run.
 * The answer goes to stdout. Thinking text, the token summary and errors go to stderr, so `> file.txt` and `| less` keep only the reply.
 * The exit code is 0 for an answer, 1 for a failure, 2 for a bad call.
 * A one-shot run sends no tools at all, so it cannot change a file, also when `:writes on` is set for your chats.
@@ -404,17 +373,17 @@ cat notes.txt | vicunia --prompt "summarise this in one line" --model gemma3
 
 ## 🧪 Experimental API mode
 
-Ollama-TUI can run headless as a local HTTP server, so an external frontend can keep one session open, stream replies, toggle tools and writes, and cancel generation without starting a new one-shot process for each message.
+Vicunia can run headless as a local HTTP server, so an external frontend can keep one session open, stream replies, switch backends, manage llama.cpp models, and cancel generation without starting a new one-shot process for each message. The API listens on `127.0.0.1` only and has no authentication.
 
 ```bash
-ollama-tui --api
-ollama-tui --api --api-port 11436 --model qwen3 --backend ollama
+vicunia --api
+vicunia --api --api-port 11436 --model qwen3 --backend ollama
 ```
 
 On start it prints:
 
 ```
-Ollama-TUI API listening on http://127.0.0.1:11435 (experimental).
+Vicunia API listening on http://127.0.0.1:11435 (experimental).
 ```
 
 The server binds to `127.0.0.1` only. Endpoints (JSON):
@@ -427,6 +396,25 @@ The server binds to `127.0.0.1` only. Endpoints (JSON):
 * `GET /session` - current messages (role, content, thinking, tool calls, tool results, usage, elapsed, attached context) and pending file changes.
 * `POST /session/load` with `{"messages": [...], "settings": {...}}` - cancel any active reply, replace the live history and settings with a saved chat, save it to `session.json`, and return the new `/status` plus `loaded`, `message_count` and an optional `warning`. It serves both resume and rewind (send a shorter prefix).
 * `POST /approve` with `{"accept": true|false, "paths": [...]}` - approve or refuse staged file changes.
+
+The API also exposes backend, llama.cpp and Hugging Face operations:
+
+| Endpoint | Method | What it does |
+| --- | --- | --- |
+| `/backends` | GET | Active backend, available backends, llama-server state, busy and download state |
+| `/backend` | POST | Switch backend (`{"backend":"llamacpp"}`); `cancel:true` stops a running reply first |
+| `/llamacpp/models` | GET | List GGUF files and their size/loaded state |
+| `/llamacpp/load` | POST | Start `llama-server` for `{"model":"x.gguf"}` |
+| `/llamacpp/unload` | POST | Stop the `llama-server` Vicunia started |
+| `/llamacpp/model` | DELETE | Delete `?model=x.gguf` with the same safety checks as the TUI |
+| `/hf/repo` | POST/GET | Inspect `{"repo":"owner/name"}` and list GGUF files |
+| `/hf/download` | POST | Start `{"repo","file","dest","to_ollama","keep_source"}` and return a job ID |
+| `/hf/status` | GET | Read one job (`?id=`) or all jobs |
+| `/hf/cancel` | POST | Cancel `?id=` |
+| `/hf/auth` | GET/POST | Read token state, set `{"token":"..."}`, or clear it with `{"clear":true}` |
+
+`/config` accepts `llamacpp_dir`, `llamacpp_server`, `llamacpp_port`, `llamacpp_ctx` and `llamacpp_gpu_layers`. `/status` also reports backend and llama-server state.
+`--api` mode has the same backend and model operations as the TUI. Shutting down the API stops any `llama-server` process Vicunia started.
 
 When a reply asks for file changes, `/chat` emits a `pending_change` event listing the files and pauses until `/approve` is called. `--once`, `--prompt`, `--console` and normal TUI mode are unchanged.
 
@@ -490,15 +478,16 @@ Vicunia uses a modal interface. You are either in Chat Mode (typing) or List Mod
 | --- | --- |
 | Up / Down (or k / j) | Move through the list |
 | Enter | Select the model |
-| Ctrl + B | Cycle the backend: Ollama, OpenRouter, OpenAI |
+| Ctrl + B | Cycle the backend: Ollama, llama.cpp, OpenRouter, OpenAI |
 | Ctrl + K | Add or edit your API keys, and the OpenAI-compatible base URL |
 | Ctrl + R | Reload the model list (starts local Ollama first if it is not running) |
 | / | Filter the list (Enter keeps the filter, Esc clears it) |
 | Ctrl + H | Change the Ollama host URL (local Ollama only) |
 | Ctrl + P | Pull a model from the Ollama library (local Ollama only; checks size and free disk space first) |
-| Ctrl + E | Browse the Ollama library (j/k, PgUp/PgDn, g/G to scroll, `d` for the marked model's full description), pick a tag, check disk space, then download (local Ollama only) |
-| Del (or d) | Delete the selected model, with confirmation (local Ollama only) |
-| Shift + D | Delete the selected model immediately (local Ollama only) |
+| Ctrl + E | Choose Ollama Library or Hugging Face on Ollama; choose Hugging Face on llama.cpp |
+| Del (or d) | Delete the selected model; Ollama asks first or use the Ollama pull flow, llama.cpp asks before deletion |
+| Shift + D | Delete the selected Ollama model immediately |
+| Shift + Del | Delete the selected llama.cpp model immediately after confirmation |
 
 ### Settings, API keys and Pull screens
 
@@ -587,6 +576,8 @@ Press **`Alt+H`** in Chat Mode to show or hide the CPU, RAM, swap (only when it 
 ## 💾 Where things are stored
 
 * **Settings and keys:** `config.json` in your user config folder (`~/.config/vicunia/` on Linux).
+* **Hugging Face token:** `hf_token` beside `config.json`, saved with mode `0600`. It is separate from `config.json` and is not stored in the OS keyring.
+* **llama.cpp GGUF files:** `~/.local/share/ollama-tui/models/llamacpp/` by default, or the folder set with `:cpp-dir` / `:llamacpp-dir`.
 * **Saved chats:** `~/.local/share/vicunia/chats/` (chats saved by older versions are moved there automatically).
 * **Deleted chats:** `~/.local/share/vicunia/trash/`. `u` in the history browser puts the newest one back; `:trash empty` removes them for good.
 * **Saved console logs:** `~/.local/share/vicunia/console/`, as `.json` files with the log lines, the model and the token totals.
@@ -596,6 +587,12 @@ Press **`Alt+H`** in Chat Mode to show or hide the CPU, RAM, swap (only when it 
 
 ```bash
 go test -v .
+```
+
+Live Hugging Face integration tests require the integration build tag:
+
+```bash
+go test -tags integration -run TestLiveHF -v
 ```
 
 The tests cover the parts that don't need a screen: the token splitter and the conversation dump, the image viewer's protocol detection and escape codes, message building, the calculator and file-tool safety checks, the OpenAI/OpenRouter stream parser, model list parsing and the formatting helpers. Please run them before opening a pull request.
@@ -641,7 +638,7 @@ Everything is one Go package (`main`), because every screen is a method on the s
 - The context meter is an estimate (about 4 characters per token). For Ollama it uses your context setting (4096 by default), for cloud models the model's own limit.
 - For OpenAI, vision, tools and reasoning support are guessed from the model name, because the API doesn't report them.
 - On cloud backends the Thinking toggle only controls whether reasoning text is shown. OpenAI's reasoning models also reject a custom temperature, so leave that field empty for them.
-- Pulling, deleting and changing the host only work for local Ollama.
+- Pulling from the Ollama library and changing the Ollama host only work for Ollama.
 - Token colorizing is still a bit experimental so it might act up a bit (or a lot)
 
 ## 🛠️ Built With
