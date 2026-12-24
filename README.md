@@ -469,7 +469,7 @@ Type a command and press Enter (the leading `:` is optional, `Up`/`Down` recall 
 | `:trash [restore\|empty]` | Deleted chats: list them, put one back (`restore`, a part of the name is enough) or empty the folder for good (`empty`) |
 | `:clear` | Clear the console |
 | `:exit` | Close the console |
-| `:vulkan [on|off]` | turn iGPU/CPU vulkan acceleration on/off (requires ollama restart, and may not work efficiently on some modles and hardware) |
+| `:vulkan [on\|off]` | turn iGPU/CPU vulkan acceleration on/off (requires ollama restart, and may not work efficiently on some modles and hardware) |
 
 ### 🎨 About the token colours
 
