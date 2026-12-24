@@ -61,13 +61,13 @@ jobs:
             $0 ~ "^## \\[" ver "\\]" { insec=1; next }
             insec && /^## \[/ { exit }
             insec { print }
-          ' CHANGELOG.md > release-notes.md
+          ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
           version: latest
-          args: release --clean --release-notes release-notes.md
+          args: release --clean --release-notes ${{ runner.temp }}/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
