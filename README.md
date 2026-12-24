@@ -34,7 +34,7 @@ list; models never move between backends by themselves.
 - **llama.cpp** lists the `.gguf` files in its own folder
   (`:cpp-dir`, default `~/.local/share/ollama-tui/models/llamacpp`).
   `Ctrl+E` offers **Hugging Face** only. A downloaded file becomes a llama.cpp
-  model; it does **not** become an Ollama model.
+  model; it does **not** become an Ollama model or enter Ollama's model store.
 - **OpenRouter / OpenAI** keep their cloud model lists and API keys.
 
 ### Hugging Face downloads
