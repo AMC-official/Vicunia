@@ -22,89 +22,6 @@
 
 Vicunia is a fast, keyboard-first terminal client for local and hosted language models, built entirely in Go. It talks to **[Ollama](https://ollama.com/)**, **llama.cpp** (through its local `llama-server`), **OpenRouter** and **OpenAI**, so one lightweight app covers local and cloud models. It focuses on responsiveness, native terminal rendering, and a workflow that feels at home in a shell rather than a browser.
 
-## Backends and model sources
-
-Switch backends with `Ctrl+B` on the model screen. The order is Ollama ->
-llama.cpp -> OpenRouter -> OpenAI -> Ollama. Each backend has its own model
-list; models never move between backends by themselves.
-
-- **Ollama** keeps using its own model store. `Ctrl+P` pulls from the Ollama
-  library. `Ctrl+E` now opens a small chooser: **Ollama Library** or
-  **Hugging Face**.
-- **llama.cpp** lists the `.gguf` files in its own folder
-  (`:cpp-dir`, default `~/.local/share/ollama-tui/models/llamacpp`).
-  `Ctrl+E` offers **Hugging Face** only. A downloaded file becomes a llama.cpp
-  model; it does **not** become an Ollama model or enter Ollama's model store.
-- **OpenRouter / OpenAI** keep their cloud model lists and API keys.
-
-### Hugging Face downloads
-
-In Model Explorer press `Ctrl+E`, choose **Hugging Face**, then:
-
-1. type a repository (`owner/name`);
-2. pick one GGUF file (a repository with several never picks one for you);
-3. choose a destination folder (suggested, but editable);
-4. watch the streamed progress; `Esc` cancels and keeps a partial file.
-
-Downloads are streamed to disk (never held in RAM), resume from a `.part`
-file, check free disk space first, and verify the size and SHA-256 from the
-repository's LFS metadata when available. Set `HF_TOKEN` (or
-`HUGGING_FACE_HUB_TOKEN`) for gated repositories.
-
-### Ollama GGUF import
-
-On the Ollama backend the downloaded GGUF is imported with a Modelfile
-(`FROM ./file.gguf`) through `ollama create`. The model name is derived from
-the filename and keeps the `.gguf` extension where Ollama permits it (for
-example `Meta-Llama-3-8B.Q4_K_M.gguf` -> `meta-llama-3-8b.q4_k_m.gguf`).
-
-If the derived name already exists, Vicunia adds a number before the
-extension (`model-2.gguf`) instead of overwriting the existing model. If
-Ollama cannot be reached, the import stops and the GGUF is kept.
-
-After the import, Vicunia checks `/api/tags` for the new model. The source
-GGUF is removed **only** after that check passes and only when
-`:keep-gguf off` (the default). Any failure keeps the file and reports why.
-Vicunia never touches Ollama's internal blobs and never deletes unrelated
-files.
-
-### llama.cpp setup
-
-Install `llama-server` (from llama.cpp) and either put it in `PATH` or set
-`:cpp-server /path/to/llama-server`. Useful commands:
-
-- `:cpp-dir /path/to/ggufs` - model folder (`:llamacpp-dir` also works)
-- `:cpp-port 8080` - local server port
-- `:cpp-gpu 0` - GPU layers (0 = CPU only)
-- `:status` - shows the llama.cpp folder, server and port
-
-llama.cpp runs as a local `llama-server` process with one model at a time.
-Switching model or quitting stops the server Vicunia started. The model list
-is read from the folder only; Vicunia never scans other folders or Ollama's
-store.
-
-The same options are on the **Settings** screen (`Ctrl+O` from the chat): model
-folder (`Ctrl+D` restores the default), llama-server path, port, context size
-and GPU layers. Bad values keep the screen open and say why. These fields are
-separate from Ollama settings; the Ollama context size is not changed.
-
-### Deleting llama.cpp models
-
-On the model screen, `Del` (asks first) or `Shift+Del` deletes a llama.cpp
-model. The path must resolve inside the configured llama.cpp folder; names
-with a path separator are refused. A loaded model is stopped first. If it
-cannot be stopped, the file is not deleted. Ollama storage is never touched.
-
-### Hugging Face token
-
-Gated repositories need a token. Settings has a masked **HF token** field:
-enter a new token to save or replace it, or press `Ctrl+X` to clear it on
-save. The order is: saved token, `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN`.
-
-The token is kept in its own file next to the config (`hf_token`, mode 0600).
-It is not in `config.json` and not in the OS keyring (no extra dependency).
-It is never logged or returned by the API.
-
 Born out of a desire to ditch heavy Electron apps and web browsers, **Vicunia** provides a sleek, Vim-friendly, fully native chat experience right inside your terminal. Built and tested primarily on Linux and FreeBSD for maximum speed and reliability.
 
 > Note: AI assistants (DeepSeek and Claude) were used in the process of making this project to assist with development and iteration.
@@ -158,10 +75,13 @@ Born out of a desire to ditch heavy Electron apps and web browsers, **Vicunia** 
 
 ### 🧠 Backends & models
 
-* **Ollama, llama.cpp, OpenRouter and OpenAI:** Cycle between them with `Ctrl+B` on the model screen. Your chat history carries over when you switch.
-* **llama.cpp:** Put GGUF files in the configured model folder, install `llama-server`, and load one model at a time. Vicunia starts and stops the server it manages.
-* **Hugging Face GGUF downloads:** Press `Ctrl+E` on the model screen and choose Hugging Face. Pick a repository and GGUF file, choose a destination, and download with resume and streamed progress. Gated repositories need `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN`.
-* **Ollama GGUF import:** A Hugging Face GGUF downloaded through the Ollama backend is imported through `ollama create`; the source file is removed only after the import is verified and `:keep-gguf off`.
+* **Ollama, llama.cpp, OpenRouter and OpenAI:** Cycle through these backends with `Ctrl+B` on the model screen. Each has its own model list; models do not move between backends. Your chat history carries over when you switch.
+* **Ollama models:** `Ctrl+P` pulls from the Ollama library. `Ctrl+E` opens the Ollama Library or Hugging Face chooser.
+* **llama.cpp models:** Vicunia lists `.gguf` files only from its configured folder (default `~/.local/share/ollama-tui/models/llamacpp`). Hugging Face downloads for this backend stay llama.cpp models and never enter Ollama's model store. Install `llama-server` and put it in `PATH` or set `:cpp-server /path/to/llama-server`. It runs one model at a time; switching models or quitting stops the server Vicunia started.
+* **Hugging Face GGUF downloads:** In Model Explorer press `Ctrl+E`, choose Hugging Face, enter a repository (`owner/name`), select a specific GGUF file, and choose a destination folder. Downloads stream directly to disk, resume from `.part`, check free space, and verify LFS size and SHA-256 metadata when available. `Esc` cancels and keeps the partial file.
+* **Ollama GGUF import:** A GGUF downloaded on the Ollama backend is imported using a generated Modelfile and `ollama create`. Names derive from the filename; collisions get a number before the extension. Vicunia checks `/api/tags` before considering the import successful and removes the source only after verification when `:keep-gguf off` (the default). Failures keep the GGUF; Vicunia never touches Ollama's internal blobs or unrelated files.
+* **llama.cpp settings and deletion:** Set `:cpp-dir /path/to/ggufs` (`:llamacpp-dir` also works), `:cpp-port 8080`, or `:cpp-gpu 0` (CPU only); `:status` shows the folder, server and port. The Settings screen (`Ctrl+O` from chat) also configures the model folder, server path, port, context size and GPU layers, separately from Ollama settings. `Ctrl+D` restores the default folder. Deletion is restricted to files resolving inside that folder; names with path separators are refused, and a loaded model must stop before its file can be deleted.
+* **Hugging Face token:** Set a masked HF token in Settings, enter a replacement, or press `Ctrl+X` to clear it on save. Token lookup order is saved token, `HF_TOKEN`, then `HUGGING_FACE_HUB_TOKEN`. The saved token lives in a separate `hf_token` file beside the config (mode `0600`), not in `config.json` or the OS keyring; it is never logged or returned by the API.
 * **Cloud models:** Hundreds of models through OpenRouter (including free `:free` ones) and OpenAI's chat models, with live streaming, vision, tools and reasoning text.
 * **API key screen:** Press `Ctrl+K` to add your keys (masked while you type). The `OPENROUTER_API_KEY` and `OPENAI_API_KEY` environment variables work too.
 * **Any OpenAI-compatible server:** The same screen has an **OpenAI base URL** field. Point it at LM Studio, `llama-server`, vLLM or another server that speaks the OpenAI API (for example `http://localhost:1234/v1`) and its models appear in the OpenAI list. A key is only sent when you set one. Leave the field empty to use `api.openai.com`.
