@@ -4,8 +4,10 @@ import (
 	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 // renderScrollableList draws at most maxHeight rows of a list and keeps the
@@ -65,18 +67,28 @@ func (m model) renderScrollableList(items []string, cursor int, maxHeight int) s
 	// The "more" lines are dropped when the budget is too small for them (below 3).
 	showAbove := start > 0 && maxHeight >= 3
 	showBelow := end < len(items) && maxHeight >= 3
+	// Every item stays on one row: a wrapped row broke the height budget,
+	// and the clamp could then cut the picked row off the screen.
+	// The room is the frame's width less its padding and the 2-column marker.
+	row := func(i int) string {
+		line := strings.ReplaceAll(items[i], "\n", " ")
+		if m.width > 8 {
+			line = ansi.Truncate(line, max(1, m.pageInnerWidth()-4), "…")
+		}
+		return line
+	}
 	var s strings.Builder
 	if showAbove {
 		s.WriteString(fmt.Sprintf("  \u2191 (%d more)\n", start))
 	}
 	for i := start; i < end; i++ {
 		if i == cursor {
-			s.WriteString(listCursorStyle.Render("> " + items[i]))
+			s.WriteString(listCursorStyle.Render("> " + row(i)))
 			s.WriteString("\n")
 			continue
 		}
-		s.WriteString(" ")
-		s.WriteString(items[i])
+		s.WriteString("  ")
+		s.WriteString(row(i))
 		s.WriteString("\n")
 	}
 	if showBelow {
@@ -96,7 +108,7 @@ func (m model) chatHelpText() string {
 			{"w/z/s", "scroll"}, {"S", "switch"}, {"C", "copy"}, {"Tab", "for chat"},
 			{"Ctrl+H", "shortcuts"},
 		}
-		return aiLabelStyle.Render("[LIST]") + " " + keyHelp(pairs, m.pageInnerWidth())
+		return m.taggedHelp(aiLabelStyle.Render("[LIST]")+" ", pairs)
 	}
 	prefix := ""
 	if len(m.attachments) > 0 {
@@ -111,18 +123,73 @@ func (m model) chatHelpText() string {
 	pairs = append(pairs,
 		[2]string{"Ctrl+F", "attach file"}, [2]string{"Alt+Enter", "new line"},
 		[2]string{"Ctrl+H", "shortcuts"})
-	return prefix + aiLabelStyle.Render("[CHAT]") + " " + keyHelp(pairs, m.pageInnerWidth())
+	return m.taggedHelp(prefix+aiLabelStyle.Render("[CHAT]")+" ", pairs)
 }
 
-// chatHelpLines is how many lines chatHelpText takes now. The window
-// handler subtracts it so the message area does not push the input or
-// the help off the bottom of the screen. A status or thinking line
-// takes one line.
+// taggedHelp puts the mode tag before the shortcut columns and indents the
+// following rows by the tag's width, so the columns line up.
+func (m model) taggedHelp(tag string, pairs [][2]string) string {
+	tagW := lipgloss.Width(tag)
+	help := keyHelp(pairs, max(1, m.width-4-tagW))
+	return tag + strings.ReplaceAll(help, "\n", "\n"+strings.Repeat(" ", tagW))
+}
+
+// chatHelpLines is how many rows the area under the input takes now,
+// measured from what is really drawn (wrapped status messages included).
 func (m model) chatHelpLines() int {
-	if m.statusMsg != "" || m.isThinking {
-		return 1
+	return lipgloss.Height(m.statusView())
+}
+
+// statusView draws the area under the chat input.
+func (m model) statusView() string {
+	var statusText string
+	yellow := lipgloss.NewStyle().Foreground(colorYellow).Bold(true)
+	if m.searchMode {
+		tag := yellow.Render("[FIND]") + " "
+		hint := grayText("  Enter keep • Esc clear")
+		in := m.searchInput // a copy: only the drawn width changes
+		room := m.width - 4 - lipgloss.Width(tag) - lipgloss.Width(in.Prompt) - 1
+		if w := room - lipgloss.Width(hint); w >= 10 {
+			in.Width = w
+		} else {
+			in.Width = max(1, room)
+			hint = "\n" + strings.TrimLeft(hint, " ")
+		}
+		statusText = tag + in.View() + hint
+	} else if m.missedNew && !m.autoScroll {
+		statusText = yellow.Render("↓ New messages") + grayText("  PgDn to follow")
+	} else if m.statusMsg != "" {
+		color := colorGreen
+		if m.statusIsError {
+			color = colorRed
+		}
+		statusText = lipgloss.NewStyle().Foreground(color).Render(m.statusMsg)
+	} else if m.isThinking {
+		statusText = lipgloss.NewStyle().Foreground(colorRed).Render(m.generatingStatus())
+	} else {
+		statusText = m.chatHelpText()
 	}
-	return strings.Count(m.chatHelpText(), "\n") + 1
+	return statusStyle.Width(m.width - 2).Render(statusText)
+}
+
+// fitChat gives the message area exactly the rows that the header, the input
+// box and the status area leave. It runs after every update, because the
+// status area changes height without a window resize.
+func (m *model) fitChat() {
+	if m.state != stateChat || m.width <= 0 || m.height <= 0 || m.cursor < 0 || m.cursor >= len(m.models) {
+		return
+	}
+	h := m.height - lipgloss.Height(m.headerView(m.models[m.cursor])) -
+		lipgloss.Height(textareaStyle.Render(m.textarea.View())) - m.chatHelpLines()
+	h = max(1, h)
+	if h == m.viewport.Height {
+		return
+	}
+	m.viewport.Height = h
+	m.updateViewport()
+	if m.autoScroll {
+		m.viewport.GotoBottom()
+	}
 }
 
 // --- Ctrl+H cheatsheet ---
@@ -327,7 +394,7 @@ func (m model) shortcutsView() string {
 		boxMax = 3
 	}
 	title := aiLabelStyle.Render("Keyboard Shortcuts")
-	footer := grayText("Esc/Ctrl+H close  •  ollama-tui " + Version)
+	footer := grayText("Esc/Ctrl+H close  •  " + appName + " " + Version)
 	rows := append([]string{title, ""}, shown...)
 	rows = append(rows, "", footer)
 	if len(rows) > boxMax {
@@ -512,6 +579,13 @@ func (m *model) openSelectText(i int) {
 	m.state = stateSelectText
 }
 
+// The settings labels share one column, wide enough for the longest one.
+// Below settingsStackWidth the label goes above its field instead.
+const (
+	settingsCol        = 31
+	settingsStackWidth = settingsCol + 11
+)
+
 func (m model) View() string {
 	if m.showShortcuts && m.state == stateChat {
 		return m.shortcutsView()
@@ -545,7 +619,7 @@ func (m model) View() string {
 		if m.ollamaCmd == nil {
 			// This run started no server (the error screen, for example),
 			// so there is nothing to stop: n keeps the app open, like c.
-			title = "Quit Ollama-TUI?"
+			title = "Quit " + appName + "?"
 			pairs = [][2]string{
 				{"y", "yes, quit"},
 				{"n", "no, keep working"},
@@ -618,11 +692,11 @@ func (m model) View() string {
 	if m.state == stateAttachmentList {
 		var items []string
 		for _, a := range m.attachments {
-			icon := "📎"
 			if a.IsImage {
-				icon = "🖼️"
+				items = append(items, fmt.Sprintf("📷 %s (image)", a.Name))
+				continue
 			}
-			items = append(items, fmt.Sprintf("%s %s (%d chars)", icon, a.Name, len(a.Text)))
+			items = append(items, fmt.Sprintf("📎 %s (%d chars)", a.Name, utf8.RuneCountInString(a.Text)))
 		}
 		title := "Manage Attachments (Ctrl+L)\n\n"
 		if len(m.attachments) == 0 {
@@ -666,11 +740,11 @@ func (m model) View() string {
 		}
 		names := [4]string{"Temperature (0-2)", "Top P (0-1)", "Top K (1+)", "Context tokens (512+)"}
 		for i, name := range names {
-			if m.pageInnerWidth() < 36 {
+			if m.pageInnerWidth() < settingsStackWidth {
 				// Too narrow for label beside field: stack them.
 				rows = append(rows, label(i+1, name), m.settingInputs[i].View())
 			} else {
-				rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, label(i+1, fmt.Sprintf("%-24s", name)), m.settingInputs[i].View()))
+				rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, label(i+1, fmt.Sprintf("%-*s", settingsCol, name)), m.settingInputs[i].View()))
 			}
 		}
 
@@ -683,12 +757,16 @@ func (m model) View() string {
 		case !*m.instantUnloadDraft:
 			unloadValue = "off"
 		}
-		toggleRow := label(5, "Instant unload") + " (" + unloadValue + ")" + grayText(" ←/→")
+		toggleCol := settingsCol
+		if m.pageInnerWidth() < settingsStackWidth {
+			toggleCol = len("Instant unload ")
+		}
+		toggleRow := label(5, fmt.Sprintf("%-*s", toggleCol, "Instant unload")) + "(" + unloadValue + ")" + grayText(" ←/→")
 
-		idleName := fmt.Sprintf("Idle timeout (min, %d-%d) ", minIdleTimeoutMinutes, maxIdleTimeoutMinutes)
-		idleRow := lipgloss.JoinHorizontal(lipgloss.Top, label(6, idleName), m.settingInputs[4].View())
-		if m.pageInnerWidth() < 36 {
-			idleRow = lipgloss.JoinVertical(lipgloss.Left, label(6, idleName), m.settingInputs[4].View())
+		idleName := fmt.Sprintf("Idle timeout (min, %d-%d)", minIdleTimeoutMinutes, maxIdleTimeoutMinutes)
+		idleRow := lipgloss.JoinHorizontal(lipgloss.Top, label(6, fmt.Sprintf("%-*s", settingsCol, idleName)), m.settingInputs[4].View())
+		if m.pageInnerWidth() < settingsStackWidth {
+			idleRow = lipgloss.JoinVertical(lipgloss.Left, label(6, fmt.Sprintf("%-*s", settingsCol, idleName)), m.settingInputs[4].View())
 		}
 
 		if compact {
@@ -697,7 +775,7 @@ func (m model) View() string {
 		} else {
 			rows = append(rows, toggleRow,
 				grayText("  Immediately unload the previous model when switching models. Useful for devices with limited memory."),
-				grayText("  This affects the shared Ollama server, not only Ollama-TUI."),
+				grayText("  This affects the shared Ollama server, not only "+appName+"."),
 				idleRow,
 				grayText("  How long Ollama keeps a model loaded after its last request."))
 		}
@@ -715,16 +793,18 @@ func (m model) View() string {
 			"GPU layers (0 = CPU)",
 		}
 		for i, name := range llamaNames {
-			if m.pageInnerWidth() < 36 {
+			if m.pageInnerWidth() < settingsStackWidth {
 				rows = append(rows, label(i+7, name), m.llamaInputs[i].View())
 			} else {
-				rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, label(i+7, fmt.Sprintf("%-28s", name)), m.llamaInputs[i].View()))
+				rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, label(i+7, fmt.Sprintf("%-*s", settingsCol, name)), m.llamaInputs[i].View()))
 			}
 		}
 		if !compact {
 			rows = append(rows, grayText("  Ctrl+D on the model folder restores the default. GPU layers are -ngl; 0 means CPU only."))
 		}
 
+		hfInput := m.hfTokenInput
+		hfInput.Width = max(1, m.pageInnerWidth()-settingsCol-lipgloss.Width(hfInput.Prompt)-3)
 		tokStatus := "not set"
 		if hfTokenConfigured() {
 			tokStatus = "set (" + hfTokenSource() + ")"
@@ -732,10 +812,10 @@ func (m model) View() string {
 		if m.hfTokenClear {
 			tokStatus = "will be cleared"
 		}
-		if m.pageInnerWidth() < 36 {
+		if m.pageInnerWidth() < settingsStackWidth {
 			rows = append(rows, label(12, "HF token"), m.hfTokenInput.View())
 		} else {
-			rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, label(12, fmt.Sprintf("%-28s", "HF token (new)")), m.hfTokenInput.View()))
+			rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, label(12, fmt.Sprintf("%-*s", settingsCol, "HF token (new)")), hfInput.View()))
 		}
 		if !compact {
 			rows = append(rows, grayText("  "+tokStatus+". Enter a new token to replace it; Ctrl+X clears it on save."),
@@ -815,7 +895,9 @@ func (m model) View() string {
 			b.WriteString(lipgloss.NewStyle().Foreground(colorRed).Render(fmt.Sprintf("Delete %s?", items[c])) + " " + keyHelp([][2]string{{"y", "delete"}, {"n/Esc", "cancel"}}, m.pageInnerWidth()) + "\n\n")
 		}
 		if m.historyRename {
-			b.WriteString("Rename to: " + m.historyRenameIn.View() + ".json  " + keyHelp([][2]string{{"Enter", "save"}, {"Esc", "cancel"}}, m.pageInnerWidth()) + "\n\n")
+			in := m.historyRenameIn
+			in.Width = max(1, m.pageInnerWidth()-len("Rename to: .json")-lipgloss.Width(in.Prompt)-3)
+			b.WriteString("Rename to: " + in.View() + ".json\n" + keyHelp([][2]string{{"Enter", "save"}, {"Esc", "cancel"}}, m.pageInnerWidth()) + "\n\n")
 		}
 		if len(items) == 0 {
 			switch {
@@ -899,8 +981,6 @@ func (m model) View() string {
 			}
 		case m.isCloud():
 			title += "(no models found)\n"
-		case m.isLlamaCpp():
-			title += grayText("No llama.cpp models yet - press Ctrl+E to download a GGUF.") + "\n"
 		default:
 			title += "(no models installed)\n"
 		}
@@ -946,23 +1026,7 @@ func (m model) View() string {
 	vpView := m.viewport.View()
 	taView := textareaStyle.Render(m.textarea.View())
 
-	var statusText string
-	if m.searchMode {
-		statusText = lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render("[FIND]") + " " + m.searchInput.View() + grayText("  Enter keep • Esc clear")
-	} else if m.missedNew && !m.autoScroll {
-		statusText = lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render("↓ New messages") + grayText("  PgDn to follow")
-	} else if m.statusMsg != "" {
-		if m.statusIsError {
-			statusText = lipgloss.NewStyle().Foreground(colorRed).Render(m.statusMsg)
-		} else {
-			statusText = lipgloss.NewStyle().Foreground(colorGreen).Render(m.statusMsg)
-		}
-	} else if m.isThinking {
-		statusText = lipgloss.NewStyle().Foreground(colorRed).Render(m.generatingStatus())
-	} else {
-		statusText = m.chatHelpText()
-	}
-	status := statusStyle.Width(m.width - 2).Render(statusText)
+	status := m.statusView()
 
 	return lipgloss.JoinVertical(lipgloss.Left, header, vpView, taView, status)
 }

@@ -4,6 +4,22 @@ All notable changes to Ollama-TUI are in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Long list entries are cut with "…" instead of wrapping and hiding the picked row.
+- The picked list row no longer shifts one column.
+- The chat area now fills the window and follows the real height of the status area.
+- Chat shortcut columns line up under the mode tag.
+- The find bar and the rename field fit on their line.
+- Settings fields share one column.
+- Attachment sizes and the context meter count characters, not bytes.
+- Find marks ignore case in every alphabet.
+- Header icons no longer use variation selectors.
+- On-screen text uses the name Vicunia.
+- Man page lists the llamacpp backend.
+
 ## [2.0.0] - 2026-12-17
 
 Changes since v1.8.0. A patch release: it adds tools and fixes the quit

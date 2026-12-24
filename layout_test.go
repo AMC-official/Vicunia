@@ -365,7 +365,7 @@ func TestChatViewportAccountsForHelp(t *testing.T) {
 	m.focusMode = "list"
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m2 := next.(model)
-	if m2.viewport.Height > 24-(m2.headerLines()+5+3) {
-		t.Errorf("viewport height %d is too tall for a 24-line window with the list help", m2.viewport.Height)
+	if got := lipgloss.Height(m2.View()); got != 24 {
+		t.Errorf("view is %d lines on a 24-line window, viewport %d", got, m2.viewport.Height)
 	}
 }

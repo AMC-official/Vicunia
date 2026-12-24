@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
 )
@@ -14,10 +15,10 @@ import (
 func (m model) tokenMeter() (used int, percent float64, color lipgloss.Color) {
 	chars := 0
 	for _, msg := range m.messages {
-		chars += len(msg.Content) + len(msg.Thinking) + len(msg.Context)
+		chars += utf8.RuneCountInString(msg.Content) + utf8.RuneCountInString(msg.Thinking) + utf8.RuneCountInString(msg.Context)
 	}
 	for _, a := range m.attachments {
-		chars += len(a.Text)
+		chars += utf8.RuneCountInString(a.Text)
 	}
 	used = chars / 4
 	percent = float64(used) / float64(m.effectiveCtx()) * 100
@@ -58,8 +59,8 @@ func (m model) headerView(modelName string) string {
 	// Capability badges: what the model can do, and whether its toggle is on.
 	var badges, icons []string
 	if m.supportsVision {
-		badges = append(badges, lipgloss.NewStyle().Foreground(colorCyan).Render("👁️ Vision"))
-		icons = append(icons, "👁️")
+		badges = append(badges, lipgloss.NewStyle().Foreground(colorCyan).Render("👀 Vision"))
+		icons = append(icons, "👀")
 	}
 	if m.supportsThinking {
 		style, word := gray, "OFF"
@@ -74,8 +75,8 @@ func (m model) headerView(modelName string) string {
 		if m.useTools {
 			style, word = lipgloss.NewStyle().Foreground(colorGreen), "ON"
 		}
-		badges = append(badges, style.Render("🛠️ Tools "+word))
-		icons = append(icons, style.Render("🛠️"))
+		badges = append(badges, style.Render("🔧 Tools "+word))
+		icons = append(icons, style.Render("🔧"))
 	}
 
 	// Small windows: everything on one line.

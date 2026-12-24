@@ -87,7 +87,7 @@ func exportDir() string { return filepath.Join(dataDir(), "exports") }
 // chatMarkdown writes a chat as a Markdown document.
 func chatMarkdown(msgs []ChatMessage, modelName, backend string) string {
 	var b strings.Builder
-	b.WriteString("# Ollama-TUI chat\n\n")
+	b.WriteString("# " + appName + " chat\n\n")
 	b.WriteString(fmt.Sprintf("Model: %s (%s) • exported %s\n\n", modelName, backend, time.Now().Format("2006-01-02 15:04")))
 	for _, msg := range msgs {
 		switch msg.Role {

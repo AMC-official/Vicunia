@@ -287,7 +287,7 @@ func TestErrorScreenAsksBeforeItQuits(t *testing.T) {
 		t.Fatalf("error screen, no server: state %v cmd %v, want the quit question", m2.state, cmd)
 	}
 	v := m2.View()
-	for _, want := range []string{"Quit Ollama-TUI?", "cancel the quit", "╭", "╰"} {
+	for _, want := range []string{"Quit Vicunia?", "cancel the quit", "╭", "╰"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("error screen, no server: view has no %q:\n%s", want, v)
 		}
@@ -382,7 +382,7 @@ func TestCtrlCAsksToStopServerOnEveryScreen(t *testing.T) {
 	if cmd != nil {
 		t.Error("ctrl+c with no server quit at once")
 	}
-	if v := m2.View(); !strings.Contains(v, "Quit Ollama-TUI?") || !strings.Contains(v, "cancel the quit") {
+	if v := m2.View(); !strings.Contains(v, "Quit Vicunia?") || !strings.Contains(v, "cancel the quit") {
 		t.Errorf("ctrl+c with no server: wrong question:\n%s", v)
 	}
 	// n is the no answer: with no server to stop it keeps the app open.

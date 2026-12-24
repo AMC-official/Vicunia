@@ -10,6 +10,15 @@ import (
 )
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.handleMsg(msg)
+	if nm, ok := next.(model); ok {
+		nm.fitChat()
+		return nm, cmd
+	}
+	return next, cmd
+}
+
+func (m model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	switch msg := msg.(type) {
@@ -43,7 +52,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.hostInput.SetWidth(boxW)
 		m.hostInput.MaxWidth = boxW + 2
 		gotoTopText(&m.hostInput)
-		w := msg.Width - 38
+		w := msg.Width - 10 - settingsCol
 		if w < 10 {
 			w = 10
 		}
@@ -137,10 +146,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cursor = 0
 		m.state = stateSelectModel
 		if m.isLlamaCpp() {
-			// This is an empty-state hint for the llama.cpp model picker, not a
-			// transient chat status. Rendering it here prevents it leaking below
-			// the chat input after the user leaves the model screen.
-			m.statusMsg = ""
+			m.statusMsg = "No llama.cpp models yet - press Ctrl+E to download a GGUF."
 		} else {
 			m.statusMsg = "No models installed yet - press Ctrl+P to pull one."
 		}

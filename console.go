@@ -187,7 +187,7 @@ func (m *model) openConsole() {
 	m.consoleIn.SetValue("")
 	m.consoleIn.Focus()
 	if len(m.consoleLines) == 0 {
-		m.consolePrint("Ollama-TUI console. Type :help for the commands, Esc goes back.", "")
+		m.consolePrint(appName+" console. Type :help for the commands, Esc goes back.", "")
 	}
 }
 

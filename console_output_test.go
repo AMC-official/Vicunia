@@ -65,7 +65,7 @@ func TestChatMarkdown(t *testing.T) {
 		{Role: "AI", Content: "It is 4."},
 		{Role: "System", Content: "a note"},
 	}, "gemma3:4b", "Ollama")
-	for _, want := range []string{"# Ollama-TUI chat", "gemma3:4b", "## You", "What is 2+2?", "Attached text", "notes", "## AI", "Thinking", "calculate", "Reply took 1.2s", "### Tool result: calculate", "It is 4.", "> a note"} {
+	for _, want := range []string{"# Vicunia chat", "gemma3:4b", "## You", "What is 2+2?", "Attached text", "notes", "## AI", "Thinking", "calculate", "Reply took 1.2s", "### Tool result: calculate", "It is 4.", "> a note"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("the export should contain %q:\n%s", want, md)
 		}

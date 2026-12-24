@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -385,15 +386,7 @@ func equalFoldRune(a, b rune) bool {
 	return foldSimple(a) == foldSimple(b)
 }
 
-func foldSimple(r rune) rune {
-	switch {
-	case r >= 'A' && r <= 'Z':
-		return r + ('a' - 'A')
-	case r >= 0xC0 && r <= 0xDE && r != 0xD7: // Latin-1 capitals, not the multiplication sign
-		return r + 0x20
-	}
-	return r
-}
+func foldSimple(r rune) rune { return unicode.ToLower(r) }
 
 // prevMatch and nextMatch say whether the visible rune before/after
 // segment k belongs to a match. matchAround says whether a match covers
