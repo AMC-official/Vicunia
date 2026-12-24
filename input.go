@@ -44,6 +44,16 @@ func (m model) updateKeyCtrlC() (tea.Model, tea.Cmd, bool) {
 			m.focusPull()
 		}
 	}
+	if m.hf.cancel != nil {
+		m.hf.cancel()
+		m.hf.cancel = nil
+		m.hf.ch = nil
+		if m.hf.phase == hfDownloading {
+			m.hf.phase = hfDone
+			m.hf.err = "download cancelled"
+			m.hf.status = "Cancelled. A partial file is kept and resumes next time."
+		}
+	}
 	return m.askExit(), nil, true
 }
 
@@ -102,6 +112,14 @@ func (m model) updateKeyA(msg tea.KeyMsg, cmds []tea.Cmd) (tea.Model, tea.Cmd, b
 		return m.updateKeyCtrlC()
 	}
 
+	// Ctrl+E source chooser and the Hugging Face download screen.
+	if m.state == stateDownloadSource {
+		return m.updateDownloadSourceKey(msg)
+	}
+	if m.state == stateHF {
+		return m.updateHFKey(msg)
+	}
+
 	// Cheatsheet (Ctrl+H) over the chat: scroll it, close it, and swallow
 	// every other key so nothing leaks into the input box. Ctrl+C above
 	// still asks before quitting, so it is not swallowed here.
@@ -157,8 +175,9 @@ func (m model) updateKeyA(msg tea.KeyMsg, cmds []tea.Cmd) (tea.Model, tea.Cmd, b
 	if m.state == stateExiting {
 		switch msg.String() {
 		case "y", "Y":
-			// Stop the server this run started, then leave.
+			// Stop the servers this run started, then leave.
 			stopOllama(m.ollamaCmd)
+			stopLlamaServer()
 			return m, tea.Quit, true
 		case "n", "N":
 			if m.ollamaCmd == nil {
@@ -332,21 +351,30 @@ func (m model) updateKeyA(msg tea.KeyMsg, cmds []tea.Cmd) (tea.Model, tea.Cmd, b
 			m.statusMsg = "Settings cancelled."
 			m.statusIsError = false
 			return m, clearStatusCmd(5 * time.Second), true
+		case "pgup":
+			m.settingsScroll -= 5
+			if m.settingsScroll < 0 {
+				m.settingsScroll = 0
+			}
+			return m, nil, true
+		case "pgdown":
+			m.settingsScroll += 5
+			return m, nil, true
 		case "ctrl+s":
 			cmd := m.saveSettings()
 			return m, cmd, true
 		case "tab", "shift+tab":
 			if msg.String() == "tab" {
-				m.settingFocus = (m.settingFocus + 1) % 5
+				m.settingFocus = (m.settingFocus + 1) % settingsFocusCount
 			} else {
-				m.settingFocus = (m.settingFocus + 4) % 5
+				m.settingFocus = (m.settingFocus + settingsFocusCount - 1) % settingsFocusCount
 			}
 			m.focusSetting()
 			return m, nil, true
 		case "enter":
-			// In the system prompt Enter is a newline. On the other fields it moves
-			// to the next one, and on the last field it saves.
-			if m.settingFocus == 4 {
+			// In the system prompt Enter is a newline. On the other stops it moves
+			// to the next one, and on the last one it saves.
+			if m.settingFocus == lastSettingFocus {
 				cmd := m.saveSettings()
 				return m, cmd, true
 			}
@@ -355,13 +383,43 @@ func (m model) updateKeyA(msg tea.KeyMsg, cmds []tea.Cmd) (tea.Model, tea.Cmd, b
 				m.focusSetting()
 				return m, nil, true
 			}
+		case "left", "right", " ", "space":
+			// The instant unload toggle has no text field: the arrow keys and
+			// the space bar change it between automatic, on and off.
+			if m.settingFocus == 5 {
+				m.toggleInstantUnload()
+				return m, nil, true
+			}
+		case "ctrl+d":
+			// On the llama.cpp folder stop, Ctrl+D restores the default.
+			if m.settingFocus == 7 {
+				m.llamaInputs[0].SetValue("")
+				m.statusMsg = "Saved on save: the llama.cpp model folder uses the default."
+				m.statusIsError = false
+				return m, clearStatusCmd(6 * time.Second), true
+			}
+		case "ctrl+x":
+			// On the token stop, Ctrl+X clears the saved token on save.
+			if m.settingFocus == 12 {
+				m.hfTokenClear = true
+				m.hfTokenInput.SetValue("")
+				m.statusMsg = "Saved on save: the saved Hugging Face token is cleared."
+				m.statusIsError = false
+				return m, clearStatusCmd(7 * time.Second), true
+			}
 		}
 		var cmd tea.Cmd
-		if m.settingFocus == 0 {
+		switch {
+		case m.settingFocus == 0:
 			m.promptInput, cmd = m.promptInput.Update(msg)
-		} else {
-			i := m.settingFocus - 1
+		case settingInputIndex(m.settingFocus) >= 0:
+			i := settingInputIndex(m.settingFocus)
 			m.settingInputs[i], cmd = m.settingInputs[i].Update(msg)
+		case llamaInputIndex(m.settingFocus) >= 0:
+			i := llamaInputIndex(m.settingFocus)
+			m.llamaInputs[i], cmd = m.llamaInputs[i].Update(msg)
+		case m.settingFocus == 12:
+			m.hfTokenInput, cmd = m.hfTokenInput.Update(msg)
 		}
 		return m, cmd, true
 	}

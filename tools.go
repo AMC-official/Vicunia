@@ -113,15 +113,16 @@ func toolInstructions() string {
 		names = append(names, t.name)
 	}
 	rules := []string{
-		"You can call these tools: " + strings.Join(names, ", ") + ".",
-		"1. Call a tool when you need the file list, a file's text, the time or an exact number. Do not invent the answer.",
-		"2. Call one tool at a time and wait for its result before the next call.",
-		"3. Every path is relative to the project folder, for example \"src/main.go\". Never use an absolute path, \"..\" or a name that starts with \".\".",
-		"4. A file you want to read, edit, append to or move to the trash MUST already exist. When you are not sure, call list_files or browse_dirs first.",
-		"5. If a tool returns \"error: ...\", read the message, fix the call, or tell the user what failed. Never say that a change is done before the tool result says so.",
+		"Tools: " + strings.Join(names, ", ") + ".",
+		"Use a tool when you need files, the time, or exact math. Do not guess.",
+		"Call one tool at a time. Wait for its result.",
+		"Paths are relative to the project folder, e.g. src/main.go. Never use absolute paths, .., or names starting with .",
+		"A file must exist before you read, edit, append, or trash it. If unsure, call list_files first.",
+		"If a tool returns \"error: ...\", fix the call or tell the user. Never claim success before the tool result.",
+		"If you are unsure, ask the user or say you do not know.",
 	}
 	if writeToolsOn() {
-		rules = append(rules, "6. Use write_file for a new file, edit_file for one small change inside a file, and append_file to add text at the end of a file that already exists.")
+		rules = append(rules, "Use write_file for new files, edit_file for small changes, append_file to add to an existing file.")
 	}
 	return "TOOLS\n" + strings.Join(rules, "\n")
 }

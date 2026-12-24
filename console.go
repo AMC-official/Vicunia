@@ -101,6 +101,7 @@ func consoleHelp() []string {
 		"  :copy             copy the last AI reply to the clipboard",
 		"  :export [name]    save the chat as a Markdown file",
 		"  :limits [on|off]  size caps for attachments and calculator expressions (on by default; :limits alone shows the state)",
+		"  :vulkan [on|off]  optional Vulkan acceleration for a local Ollama server (off by default; needs a server restart)",
 		"  :writes [on|off]  experimental: let the model create and edit files, each change behind a y/n question (:writes alone shows the state)",
 		"  :set [key value]  show or change temp, top_p, top_k or ctx",
 		"  :system [text]    show, set or clear the system prompt (:system clear)",
@@ -108,6 +109,13 @@ func consoleHelp() []string {
 		"  :show [model]     details about a model (default: the current one)",
 		"  :ps               models loaded in memory right now (Ollama)",
 		"  :unload [model]   free a model from memory (Ollama; all of them by default)",
+		"  :instant-unload [on|off]  unload the previous model when switching models (automatic, on or off; saved)",
+		"  :idle-timeout [min]  how long Ollama keeps a model loaded after its last request (1-1440; saved)",
+		"  :cpp-dir [path]  model folder of the llama.cpp backend",
+		"  :cpp-server [path]  llama-server binary (empty = from PATH)",
+		"  :cpp-port [n]  local llama.cpp server port (default 8080)",
+		"  :cpp-gpu [n]  GPU layers for llama.cpp (0 = CPU only)",
+		"  :keep-gguf [on|off]  keep the source GGUF after a verified Ollama import",
 		"  :switch <name>    switch to another model (a part of the name is enough)",
 		"  :start            start the local Ollama server",
 		"  :stop             stop the reply that is being generated",
@@ -276,21 +284,25 @@ func (m *model) runConsole(line string) tea.Cmd {
 	case "show", "info":
 		return m.consoleShow(arg)
 	case "ps":
-		if m.isCloud() {
+		if !m.isOllama() {
 			m.consolePrint("✗ :ps only works with local Ollama (press Ctrl+B on the model screen to switch).")
 			return nil
 		}
 		return consolePS(m.host)
 	case "unload":
-		if m.isCloud() {
+		if !m.isOllama() {
 			m.consolePrint("✗ :unload only works with local Ollama (press Ctrl+B on the model screen to switch).")
 			return nil
 		}
 		return consoleUnload(m.host, arg)
+	case "instant-unload", "instantunload":
+		m.consoleInstantUnload(arg)
+	case "idle-timeout", "idletimeout", "keep-alive", "keepalive":
+		m.consoleIdleTimeout(arg)
 	case "kill":
 		return m.consoleKill()
 	case "start":
-		return consoleStart(m.host)
+		return consoleStart(m.host, m.config)
 	case "chat", "ask":
 		if arg == "" { // no prompt: show the whole chat instead
 			m.consolePrint(m.dumpLines(dumpOptions{bodies: true})...)
@@ -324,6 +336,18 @@ func (m *model) runConsole(line string) tea.Cmd {
 		m.consoleExport(arg)
 	case "limits":
 		m.consoleLimits(arg)
+	case "vulkan":
+		m.consoleVulkan(arg)
+	case "cpp-dir", "cpp-models", "llamacpp-dir", "llamacpp-models":
+		m.consoleLlamaCppDir(arg)
+	case "cpp-server", "llamacpp-server":
+		m.consoleLlamaCppServer(arg)
+	case "cpp-port", "llamacpp-port":
+		m.consoleLlamaCppPort(arg)
+	case "cpp-gpu", "cpp-ngl", "llamacpp-gpu", "llamacpp-ngl":
+		m.consoleLlamaCppGPU(arg)
+	case "keep-gguf", "keepgguf":
+		m.consoleKeepGGUF(arg)
 	case "set":
 		m.consoleSet(arg)
 	case "system", "sys":
@@ -365,8 +389,23 @@ func (m model) statusLines() []string {
 		lines = append(lines, "API key:    missing (press Ctrl+K on the model screen)")
 	case m.ollamaCmd != nil && m.ollamaCmd.Process != nil:
 		lines = append(lines, fmt.Sprintf("Ollama:     started by ollama-tui (pid %d)", m.ollamaCmd.Process.Pid))
-	default:
+	case m.isOllama():
 		lines = append(lines, "Ollama:     not started by ollama-tui")
+	case m.isLlamaCpp():
+		if llamaCppServerRunning() {
+			lines = append(lines, "llama.cpp:  llama-server started by Vicunia")
+		} else {
+			lines = append(lines, "llama.cpp:  llama-server is not running")
+		}
+	}
+	if m.config.Vulkan {
+		lines = append(lines, "Vulkan:     on (restart Ollama for it to take effect)")
+	} else {
+		lines = append(lines, "Vulkan:     off")
+	}
+	if m.isLlamaCpp() {
+		lines = append(lines, "llama.cpp:  models "+llamacppModelsDir(m.config))
+		lines = append(lines, fmt.Sprintf("llama.cpp:  server %s, port %d, GPU layers %d", m.config.LlamaCppServerPath, llamacppPort(m.config), m.config.LlamaCppGPULayers))
 	}
 	if m.isThinking {
 		lines = append(lines, "Reply:      being generated...")
@@ -416,6 +455,7 @@ func (m *model) consoleSwitch(arg string) tea.Cmd {
 		return nil
 	}
 
+	prev := m.currentModelName() // the model the user leaves
 	m.cursor = idx
 	m.rememberModel(name)
 	m.filter = ""
@@ -435,9 +475,14 @@ func (m *model) consoleSwitch(arg string) tea.Cmd {
 	m.updateViewport()
 	m.consolePrint("✓ " + note)
 
-	if m.isCloud() {
+	switch {
+	case m.isCloud():
 		m.applyCaps(m.cloudCaps(name))
 		return nil
+	case m.isLlamaCpp():
+		m.applyCaps(modelCapabilitiesMsg{model: name})
+		return m.modelSwitchUnload(prev, name)
+	default:
+		return tea.Batch(fetchCapabilities(m.host, name), m.modelSwitchUnload(prev, name))
 	}
-	return fetchCapabilities(m.host, name)
 }

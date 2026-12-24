@@ -174,13 +174,17 @@ func (m model) settingsLines() []string {
 	if strings.TrimSpace(m.systemPrompt) != "" {
 		sys = shorten(m.systemPrompt, 80)
 	}
+	on, auto, _ := m.instantUnloadState()
 	return []string{
-		"Temperature:    " + orDefault(formatFloat(m.config.Temperature)),
-		"Top P:          " + orDefault(formatFloat(m.config.TopP)),
-		"Top K:          " + orDefault(topK),
-		"Context tokens: " + orDefault(ctx),
-		"System prompt:  " + sys,
+		"Temperature:     " + orDefault(formatFloat(m.config.Temperature)),
+		"Top P:           " + orDefault(formatFloat(m.config.TopP)),
+		"Top K:           " + orDefault(topK),
+		"Context tokens:  " + orDefault(ctx),
+		"System prompt:   " + sys,
+		"Instant unload:  " + instantUnloadText(on, auto),
+		fmt.Sprintf("Idle timeout:    %d minutes", idleTimeoutMinutes(m.config)),
 		"(:set <temp|top_p|top_k|ctx> <value|default> changes one, :system <text|clear> the prompt)",
+		"(:instant-unload on|off and :idle-timeout <minutes> change the memory settings)",
 	}
 }
 

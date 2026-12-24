@@ -4,13 +4,19 @@ All notable changes to Ollama-TUI are in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [Semantic Versioning](https://semver.org/).
 
-## [1.8.1] - Unreleased
+## [2.0.0] - 2026-12-17
 
 Changes since v1.8.0. A patch release: it adds tools and fixes the quit
 question and the file-change flow. It does not repeat the features of
 v1.8.0 (one-shot mode, chat trash, chat search, `:compact`, cost guard).
 
 ### Added
+
+**API and release (2.0.0)**
+
+- API version reporting: `GET /api/version` returns `{"name":"ollama-tui","version":"2.0.0","api_version":1}`; `version` is also in `/status`; every API response carries `X-Ollama-TUI-Version`.
+- CI: `go vet ./...`, `go test ./... -race`, a `gofmt` check, a tag/version/changelog check before release, and release notes taken from the matching CHANGELOG section.
+- `ollama-tui --version` prints `ollama-tui 2.0.0`; the version shows in the TUI shortcuts help.
 
 **Tools (read-only)**
 
@@ -56,6 +62,7 @@ v1.8.0 (one-shot mode, chat trash, chat search, `:compact`, cost guard).
 
 ### Changed
 
+- No breaking changes: all new API fields, routes, flags and CI steps are additive. Existing routes and response fields stay the same.
 - **Ctrl+C always asks first**, on every screen, now in a plain
   bordered box: `y` stops the server and quits, `n` leaves it running
   and quits, `c` or `Esc` cancels. With no server of this run the

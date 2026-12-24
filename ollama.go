@@ -127,7 +127,9 @@ func buildChatMessages(history []ChatMessage, systemPrompt string, images []stri
 // startGenerate streams a reply into ch and closes it when finished.
 // Connection problems, HTTP errors and {"error": "..."} lines are reported to
 // the UI, so a failed request never looks like an empty answer.
-func startGenerate(ctx context.Context, host, modelName string, msgs []OllamaChatMsg, think *bool, options map[string]interface{}, tools []ToolDef, ch chan OllamaGenerateRes) tea.Cmd {
+// keepAlive is the keep_alive value for this request ("5m" and so on). An
+// empty value leaves the choice to the server.
+func startGenerate(ctx context.Context, host, modelName string, msgs []OllamaChatMsg, think *bool, options map[string]interface{}, keepAlive string, tools []ToolDef, ch chan OllamaGenerateRes) tea.Cmd {
 	return func() tea.Msg {
 		defer close(ch)
 
@@ -142,12 +144,13 @@ func startGenerate(ctx context.Context, host, modelName string, msgs []OllamaCha
 		}
 
 		reqBody, err := json.Marshal(OllamaChatReq{
-			Model:    modelName,
-			Messages: msgs,
-			Stream:   true,
-			Think:    think,
-			Options:  options,
-			Tools:    tools,
+			Model:     modelName,
+			Messages:  msgs,
+			Stream:    true,
+			Think:     think,
+			KeepAlive: keepAlive,
+			Options:   options,
+			Tools:     tools,
 		})
 		if err != nil {
 			send(OllamaGenerateRes{Error: err.Error()})

@@ -226,11 +226,17 @@ func TestExplorerFlowToConfirmAndBlock(t *testing.T) {
 		m.pullInputs[i].SetHeight(1)
 	}
 
-	// Ctrl+E opens the explorer and loads the popular list.
-	next, cmd := updateExplorer(t, m, keyMsg("ctrl+e"))
+	// Ctrl+E opens the source chooser; its first entry is the Ollama
+	// Library, which opens the explorer and loads the popular list.
+	next, _ := updateExplorer(t, m, keyMsg("ctrl+e"))
+	m = next
+	if m.state != stateDownloadSource {
+		t.Fatalf("after ctrl+e: state=%v, want the source chooser", m.state)
+	}
+	next, cmd := updateExplorer(t, m, keyMsg("enter"))
 	m = next
 	if m.state != stateExplorer || m.expPhase != expLoadingList {
-		t.Fatalf("after ctrl+e: state=%v phase=%v", m.state, m.expPhase)
+		t.Fatalf("after choosing the Ollama Library: state=%v phase=%v", m.state, m.expPhase)
 	}
 	msg := runExplorerCmd(t, cmd)
 	m, _ = updateExplorer(t, m, msg)

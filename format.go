@@ -50,6 +50,8 @@ func formatDuration(d time.Duration) string {
 	return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
 }
 
+// humanBytes uses decimal units (1000): 6.0 GB is 6,000,000,000 bytes.
+// File sizes use this form.
 func humanBytes(n int64) string {
 	const unit = 1000
 	if n < unit {
@@ -61,6 +63,23 @@ func humanBytes(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "kMGTPE"[exp])
+}
+
+// humanIBytes uses binary units (1024) with correct IEC labels: 1 GiB is
+// 1,073,741,824 bytes. System memory and swap use this form, so the numbers
+// match free(1), top(1) and task managers that show GiB.
+func humanIBytes(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	units := []string{"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
+	v := float64(n)
+	i := -1
+	for v >= 1024 && i < len(units)-1 {
+		v /= 1024
+		i++
+	}
+	return fmt.Sprintf("%.1f %s", v, units[i])
 }
 
 // barStyles keeps the bar styles by colour. There are only a few colours and

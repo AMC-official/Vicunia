@@ -50,6 +50,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for i := range m.settingInputs {
 			m.settingInputs[i].SetWidth(w)
 		}
+		for i := range m.llamaInputs {
+			m.llamaInputs[i].SetWidth(w)
+		}
 		pw := msg.Width - 30
 		if pw < 10 {
 			pw = 10
@@ -64,6 +67,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for i := range m.keyInputs {
 			m.keyInputs[i].Width = kw
 		}
+		m.hfTokenInput.Width = kw
 		m.filterInput.Width = kw
 		m.searchInput.Width = kw
 		m.expInput.Width = kw
@@ -128,11 +132,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case noModelsMsg:
 		m.listError = ""
-		// An empty library is fine now: the model screen lets you pull one.
+		// An empty library is fine now: the model screen lets you add one.
 		m.models = nil
 		m.cursor = 0
 		m.state = stateSelectModel
-		m.statusMsg = "No models installed yet - press Ctrl+P to pull one."
+		if m.isLlamaCpp() {
+			// This is an empty-state hint for the llama.cpp model picker, not a
+			// transient chat status. Rendering it here prevents it leaking below
+			// the chat input after the user leaves the model screen.
+			m.statusMsg = ""
+		} else {
+			m.statusMsg = "No models installed yet - press Ctrl+P to pull one."
+		}
 		m.statusIsError = false
 
 	case ollamaStartedMsg:
@@ -251,6 +262,83 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.statusMsg = "File error: " + msg.err
 		m.statusIsError = true
 		cmds = append(cmds, clearStatusCmd(5*time.Second))
+
+	case hfRepoMsg:
+		if m.state != stateHF || m.hf.phase != hfLoadingFiles {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.hf.err = msg.err.Error()
+			m.hf.phase = hfRepoInput
+			m.hf.input.Focus()
+			return m, nil
+		}
+		files := hfGGUFFiles(msg.repo)
+		if len(files) == 0 {
+			m.hf.err = "this repository has no GGUF files"
+			m.hf.phase = hfRepoInput
+			m.hf.input.Focus()
+			return m, nil
+		}
+		m.hf.files = files
+		m.hf.cursor = 0
+		m.hf.err = ""
+		m.hf.phase = hfPickFile
+
+	case hfEventMsg:
+		if m.hf.ch == nil || msg.ch != m.hf.ch {
+			return m, nil
+		}
+		ev := msg.ev
+		if ev.total > 0 {
+			m.hf.total = ev.total
+		}
+		if ev.done > 0 {
+			m.hf.done = ev.done
+		}
+		if ev.status != "" {
+			m.hf.status = ev.status
+		}
+		if ev.err != "" {
+			m.hf.err = ev.err
+			m.hf.status = "Failed: " + ev.err
+			m.hf.phase = hfDone
+			if m.hf.cancel != nil {
+				m.hf.cancel()
+			}
+			m.hf.ch = nil
+			return m, nil
+		}
+		if ev.res != nil {
+			m.hf.phase = hfDone
+			m.hf.err = ""
+			m.hf.res = ev.res
+			m.hf.status = ev.status
+			if ev.model != "" {
+				m.statusMsg = "Imported " + ev.model + " into Ollama"
+				m.statusIsError = false
+				cmds = append(cmds, clearStatusCmd(6*time.Second))
+			}
+			if m.hf.cancel != nil {
+				m.hf.cancel()
+			}
+			m.hf.ch = nil
+			return m, nil
+		}
+		cmds = append(cmds, waitHF(m.hf.ch))
+
+	case hfDoneMsg:
+		if m.hf.ch == nil || msg.ch != m.hf.ch {
+			return m, nil
+		}
+		m.hf.ch = nil
+		if m.hf.phase == hfDownloading {
+			m.hf.phase = hfDone
+			if m.hf.err == "" {
+				m.hf.err = "the download stopped before it finished"
+				m.hf.status = "Failed: " + m.hf.err
+			}
+		}
 
 	case modelsFetchedMsg:
 		if m.isCloud() {
@@ -502,7 +590,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.statusMsg = "Deleted " + msg.name
 			m.statusIsError = false
-			cmds = append(cmds, fetchModels(m.host))
+			if m.isLlamaCpp() {
+				cmds = append(cmds, fetchLlamaCppModels(m.config))
+			} else {
+				cmds = append(cmds, fetchModels(m.host))
+			}
 		}
 		cmds = append(cmds, clearStatusCmd(5*time.Second))
 	case renderTickMsg:
@@ -573,6 +665,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case consoleStartedMsg:
 		if msg.cmd != nil && m.ollamaCmd == nil {
 			m.ollamaCmd = msg.cmd
+			m.vulkanAtStart = m.config.Vulkan
 		}
 		m.consolePrint(msg.lines...)
 		// Only refresh the model list when the model screen is what is showing.
@@ -623,6 +716,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.messages = append(m.messages, ChatMessage{Role: "System", Content: fmt.Sprintf(
 					"Context %d%% full: :compact sums up the older part of this chat.", int(m.contextPercent()))})
 			}
+			// A model that had to wait for this reply is unloaded now.
+			cmds = append(cmds, m.takeDeferredUnload())
 			// Keep the chat on disk, so a crash or a closed terminal cannot
 			// lose it. The next run offers it back.
 			m.saveSession()
@@ -633,6 +728,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.missedNew = true // the finished reply is above the view, too
 			}
 		}
+
+	case instantUnloadMsg:
+		switch {
+		case !msg.ok:
+			m.statusMsg = "Could not unload " + msg.model + ": " + msg.detail
+			m.statusIsError = true
+		case msg.detail != "":
+			m.statusMsg = "Instant unload, " + msg.model + ": " + msg.detail
+			m.statusIsError = false
+		default:
+			m.statusMsg = "Unloaded the previous model: " + msg.model
+			m.statusIsError = false
+		}
+		cmds = append(cmds, clearStatusCmd(6*time.Second))
 
 	case errMsg:
 		// Instead of crashing, show the error and return to the previous state

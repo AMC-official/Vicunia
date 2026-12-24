@@ -96,10 +96,13 @@ func runOnce(cfg Config, host, backend, modelName, prompt string) int {
 	}()
 
 	ch := make(chan OllamaGenerateRes)
-	if m.isCloud() {
+	switch {
+	case m.isCloud():
 		go startGenerateCloud(ctx, backend, m.apiKey(), m.cloudBaseURL(), modelName, msgs, think, buildOptions(cfg, 0), nil, ch)()
-	} else {
-		go startGenerate(ctx, host, modelName, msgs, think, buildOptions(cfg, m.numCtxSetting()), nil, ch)()
+	case m.isLlamaCpp():
+		go startGenerateLlamaCpp(ctx, cfg, modelName, msgs, buildOptions(cfg, 0), nil, ch)()
+	default:
+		go startGenerate(ctx, host, modelName, msgs, think, buildOptions(cfg, m.numCtxSetting()), ollamaKeepAlive(cfg), nil, ch)()
 	}
 
 	var usage *UsageInfo

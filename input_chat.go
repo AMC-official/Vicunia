@@ -221,6 +221,9 @@ func (m model) updateKeyB(msg tea.KeyMsg, cmds []tea.Cmd) (tea.Model, tea.Cmd) {
 			case "y", "Y":
 				name := m.deleteTarget
 				m.deleteTarget = ""
+				if m.isLlamaCpp() {
+					return m, deleteLlamaCppModelCmd(m.config, name)
+				}
 				return m, deleteModel(m.host, name)
 			case "n", "N", "esc":
 				m.deleteTarget = ""
@@ -285,22 +288,28 @@ func (m model) updateKeyB(msg tea.KeyMsg, cmds []tea.Cmd) (tea.Model, tea.Cmd) {
 			m.openKeys()
 			return m, nil
 		case "ctrl+p":
-			if m.isCloud() {
+			if !m.isOllama() {
 				cmd := m.localOnlyStatus()
 				return m, cmd
 			}
 			m.openPull()
 			return m, nil
 		case "ctrl+e":
-			if m.isCloud() {
+			// Backend-aware: Ollama offers the library and Hugging Face;
+			// llama.cpp offers Hugging Face only; cloud has neither.
+			if !m.canDownloadModels() {
 				cmd := m.localOnlyStatus()
 				return m, cmd
 			}
-			m.openExplorer()
-			return m, fetchExplorerList("")
+			sources := m.downloadSources()
+			if len(sources) == 1 {
+				m.openHF()
+				return m, nil
+			}
+			return m, m.openDownloadSource()
 		case "delete", "d":
 			// Ask first.
-			if m.isCloud() {
+			if !m.isOllama() && !m.isLlamaCpp() {
 				cmd := m.localOnlyStatus()
 				return m, cmd
 			}
@@ -310,12 +319,15 @@ func (m model) updateKeyB(msg tea.KeyMsg, cmds []tea.Cmd) (tea.Model, tea.Cmd) {
 			}
 		case "shift+delete", "D":
 			// No questions asked.
-			if m.isCloud() {
+			if !m.isOllama() && !m.isLlamaCpp() {
 				cmd := m.localOnlyStatus()
 				return m, cmd
 			}
 			m.moveCursor(0)
 			if len(m.visibleModels()) > 0 {
+				if m.isLlamaCpp() {
+					return m, deleteLlamaCppModelCmd(m.config, m.models[m.cursor])
+				}
 				return m, deleteModel(m.host, m.models[m.cursor])
 			}
 		case "ctrl+h":
@@ -340,6 +352,7 @@ func (m model) updateKeyB(msg tea.KeyMsg, cmds []tea.Cmd) (tea.Model, tea.Cmd) {
 				m.statusIsError = true
 				return m, clearStatusCmd(5 * time.Second)
 			}
+			prevModel := m.currentModelName()   // the model the user leaves
 			m.rememberModel(m.models[m.cursor]) // marked again next time
 			m.state = stateChat
 			m.focusMode = "textarea"
@@ -358,10 +371,16 @@ func (m model) updateKeyB(msg tea.KeyMsg, cmds []tea.Cmd) (tea.Model, tea.Cmd) {
 
 			m.updateViewport()
 			m.textarea.Focus()
-			if m.isCloud() {
+			switch {
+			case m.isCloud():
 				m.applyCaps(m.cloudCaps(m.models[m.cursor]))
-			} else {
-				cmds = append(cmds, fetchCapabilities(m.host, m.models[m.cursor]))
+			case m.isLlamaCpp():
+				// llama.cpp reports no capabilities; the server starts when
+				// the first message is sent. A previous model is stopped.
+				m.applyCaps(modelCapabilitiesMsg{model: m.models[m.cursor]})
+				cmds = append(cmds, m.modelSwitchUnload(prevModel, m.models[m.cursor]))
+			default:
+				cmds = append(cmds, fetchCapabilities(m.host, m.models[m.cursor]), m.modelSwitchUnload(prevModel, m.models[m.cursor]))
 			}
 			// Offer the chat the last run saved, once, for the same model.
 			// It comes before the first message, so nothing is written over.

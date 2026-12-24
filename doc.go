@@ -1,5 +1,5 @@
-// Package main is Ollama-TUI: a keyboard-first terminal client for Ollama,
-// OpenRouter and OpenAI.
+// Package main is Vicunia (formerly ollama-tui): a keyboard-first terminal
+// client for Ollama, llama.cpp, OpenRouter and OpenAI.
 //
 // # Why one package
 //
@@ -61,6 +61,15 @@
 // Other subsystems
 //
 //	cloud.go       OpenRouter and OpenAI, including any OpenAI-compatible server
+//	vicunia.go     the app name, the llama.cpp backend, Ctrl+E model sources
+//	hf.go          Hugging Face lists, streamed downloads, GGUF import
+//	hf_auth.go     Hugging Face token file, priority, masked settings field
+//	hf_jobs.go     background download jobs shared by the HTTP API
+//	hf_screen.go   the Ctrl+E chooser and the Hugging Face screen
+//	api_extra.go   HTTP API: backends, llama.cpp, Hugging Face
+//	llamacpp.go    llama.cpp model folder, llama-server process, streaming
+//	settings_llamacpp.go  llama.cpp settings checks (folder, server, port, ctx, GPU)
+//	console_llamacpp.go   :cpp-dir, :cpp-server, :cpp-port, :cpp-gpu, :keep-gguf
 //	imageview.go   image protocol detection; imageview_ui.go draws and opens
 //	tokenize.go    token splitting; tokenview.go the token/dump view
 //	stats.go       CPU, RAM, swap and GPU readings

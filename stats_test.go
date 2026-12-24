@@ -44,6 +44,13 @@ func TestParseCPTime(t *testing.T) {
 	if _, ok := parseCPTime("1 2 3"); ok {
 		t.Error("too few numbers should not parse")
 	}
+	if _, ok := parseCPTime("100 0 50 10 -1"); ok {
+		t.Error("a negative counter should not parse")
+	}
+	// Extra fields are ignored; the first five are used.
+	if got, ok := parseCPTime("100 0 50 10 840 999"); !ok || got.total != 1000 || got.idle != 840 {
+		t.Errorf("extra fields: got %+v, %v", got, ok)
+	}
 }
 
 func TestCPUPercent(t *testing.T) {
@@ -63,15 +70,92 @@ func TestCPUPercent(t *testing.T) {
 			t.Errorf("cpuPercent(%+v) = %v, want %v", tt.cur, got, tt.want)
 		}
 	}
+	// The first sample has no previous counters, so it cannot give a value.
+	if got := cpuPercent(cpuTimes{}, cpuTimes{total: 100, idle: 50}); got != -1 {
+		t.Errorf("first sample = %v, want -1", got)
+	}
+	// Idle only and fully busy windows.
+	if got := cpuPercent(cpuTimes{total: 100, idle: 100}, cpuTimes{total: 200, idle: 200}); got != 0 {
+		t.Errorf("idle only = %v, want 0", got)
+	}
+	if got := cpuPercent(cpuTimes{total: 100, idle: 0}, cpuTimes{total: 200, idle: 0}); got != 100 {
+		t.Errorf("fully busy = %v, want 100", got)
+	}
 }
 
+const freeBSDSysctlSample = `hw.physmem: 8589934592
+hw.pagesize: 4096
+vm.stats.vm.v_page_count: 2000000
+vm.stats.vm.v_active_count: 1200000
+vm.stats.vm.v_wire_count: 250000
+vm.stats.vm.v_free_count: 300000
+vm.stats.vm.v_inactive_count: 200000
+vm.stats.vm.v_laundry_count: 50000
+vm.stats.vm.v_cache_count: 0
+`
+
 func TestParseFreeBSDMemory(t *testing.T) {
-	total, used := parseFreeBSDMemory("8589934592\n4096\n100000\n200000\n")
-	if total != 8589934592 || used != 8589934592-300000*4096 {
-		t.Errorf("got %d %d", total, used)
+	// total comes from the managed page count, not hw.physmem; used is
+	// active+wired. Free, inactive, laundry and cache pages are reusable.
+	total, used := parseFreeBSDMemory(freeBSDSysctlSample)
+	if want := uint64(2000000 * 4096); total != want {
+		t.Errorf("total = %d, want %d", total, want)
 	}
-	if total, used := parseFreeBSDMemory("1 2"); total != 0 || used != 0 {
-		t.Errorf("too little data should give zeros, got %d %d", total, used)
+	if want := uint64((1200000 + 250000) * 4096); used != want {
+		t.Errorf("used = %d, want %d", used, want)
+	}
+
+	// The order of the sysctl names must not matter.
+	reordered := "vm.stats.vm.v_wire_count: 250000\nvm.stats.vm.v_active_count: 1200000\nvm.stats.vm.v_page_count: 2000000\nhw.pagesize: 4096\n"
+	if total2, used2 := parseFreeBSDMemory(reordered); total2 != total || used2 != used {
+		t.Errorf("reordered output: got %d %d, want %d %d", total2, used2, total, used)
+	}
+}
+
+func TestParseFreeBSDMemoryFallbacks(t *testing.T) {
+	// No page count: hw.physmem is the fallback total.
+	total, used := parseFreeBSDMemory("hw.physmem: 8589934592\nhw.pagesize: 4096\nvm.stats.vm.v_active_count: 100\nvm.stats.vm.v_wire_count: 50\n")
+	if total != 8589934592 || used != 150*4096 {
+		t.Errorf("physmem fallback: got %d %d", total, used)
+	}
+
+	// No active/wired counts: do not guess a used value.
+	if total, used := parseFreeBSDMemory("hw.pagesize: 4096\nvm.stats.vm.v_page_count: 1000\n"); total != 0 || used != 0 {
+		t.Errorf("missing counts should give zeros, got %d %d", total, used)
+	}
+
+	// No page size or no data at all.
+	if total, used := parseFreeBSDMemory("hw.physmem: 123\n"); total != 0 || used != 0 {
+		t.Errorf("missing page size should give zeros, got %d %d", total, used)
+	}
+	if total, used := parseFreeBSDMemory("not sysctl output"); total != 0 || used != 0 {
+		t.Errorf("garbage should give zeros, got %d %d", total, used)
+	}
+
+	// Big values must not overflow or wrap.
+	big := "hw.pagesize: 4096\nvm.stats.vm.v_page_count: 1099511627776\nvm.stats.vm.v_active_count: 1099511627776\nvm.stats.vm.v_wire_count: 1\n"
+	if total, used := parseFreeBSDMemory(big); total == 0 || used != total {
+		t.Errorf("big values: used must cap at total, got %d %d", total, used)
+	}
+}
+
+func TestHumanIBytes(t *testing.T) {
+	tests := []struct {
+		in   int64
+		want string
+	}{
+		{0, "0 B"},
+		{1023, "1023 B"},
+		{1024, "1.0 KiB"},
+		{1536, "1.5 KiB"},
+		{8 << 30, "8.0 GiB"},
+		{6_000_000_000, "5.6 GiB"},
+		{1 << 40, "1.0 TiB"},
+	}
+	for _, tt := range tests {
+		if got := humanIBytes(tt.in); got != tt.want {
+			t.Errorf("humanIBytes(%d) = %q, want %q", tt.in, got, tt.want)
+		}
 	}
 }
 
@@ -84,8 +168,20 @@ func TestParseSwapinfo(t *testing.T) {
 	if total, used := parseSwapinfo(two); total != 2000*1024 || used != 300*1024 {
 		t.Errorf("two devices: got %d %d", total, used)
 	}
+	// A Total line alone (as printed for several devices) must not be doubled.
+	if total, used := parseSwapinfo("Total 4096 512 3584 12%\n"); total != 4096*1024 || used != 512*1024 {
+		t.Errorf("total only: got %d %d", total, used)
+	}
+	// No swap configured: only the header, or nothing at all.
+	if total, used := parseSwapinfo("Device 1K-blocks Used Avail Capacity\n"); total != 0 || used != 0 {
+		t.Errorf("header only: got %d %d", total, used)
+	}
 	if total, used := parseSwapinfo(""); total != 0 || used != 0 {
 		t.Errorf("no swap: got %d %d", total, used)
+	}
+	// Garbage lines are ignored.
+	if total, used := parseSwapinfo("junk\nmd0 12 x 3 4%\n"); total != 0 || used != 0 {
+		t.Errorf("garbage: got %d %d", total, used)
 	}
 }
 
@@ -117,6 +213,20 @@ func TestTextBar(t *testing.T) {
 	}
 }
 
+func TestToggleStatsStartsFreshWindow(t *testing.T) {
+	m := &model{}
+	m.cpuPrev = cpuTimes{total: 1000, idle: 900}
+	m.toggleStats() // on
+	if !m.showStats || m.cpuPrev.total != 0 {
+		t.Errorf("turning stats on must drop the old CPU reading, got %+v", m.cpuPrev)
+	}
+	m.cpuPrev = cpuTimes{total: 2000, idle: 1500}
+	m.toggleStats() // off
+	if m.showStats || m.cpuPrev.total != 0 || m.haveStats {
+		t.Errorf("turning stats off must clear the reading, got %+v", m.cpuPrev)
+	}
+}
+
 func TestSystemStatsReport(t *testing.T) {
 	s := SystemStats{
 		CPU: 50, Cores: 4,
@@ -125,7 +235,7 @@ func TestSystemStatsReport(t *testing.T) {
 		GPUs: []GPUStat{{Name: "Test GPU", Util: 30, MemUsed: 1 << 30, MemTotal: 4 << 30}},
 	}
 	report := strings.Join(s.Lines(10), "\n")
-	for _, want := range []string{"CPU", "RAM", "Swap", "GPU", "VRAM", "Test GPU", "50%", "4 cores"} {
+	for _, want := range []string{"CPU", "RAM", "Swap", "GPU", "VRAM", "Test GPU", "50%", "4 cores", "4.0 GiB / 8.0 GiB", "1.0 GiB / 2.0 GiB"} {
 		if !strings.Contains(report, want) {
 			t.Errorf("the report should mention %q:\n%s", want, report)
 		}

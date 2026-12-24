@@ -96,6 +96,7 @@ func (m model) compactCmd(keep int) tea.Cmd {
 	backend := m.backend
 	cfg := m.config
 	cloud := m.isCloud()
+	llamaCpp := m.isLlamaCpp()
 	key, base := m.apiKey(), m.cloudBaseURL()
 	numCtx := m.numCtxSetting()
 
@@ -103,10 +104,13 @@ func (m model) compactCmd(keep int) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		ch := make(chan OllamaGenerateRes)
-		if cloud {
+		switch {
+		case cloud:
 			go startGenerateCloud(ctx, backend, key, base, modelName, msgs, nil, buildOptions(cfg, 0), nil, ch)()
-		} else {
-			go startGenerate(ctx, host, modelName, msgs, nil, buildOptions(cfg, numCtx), nil, ch)()
+		case llamaCpp:
+			go startGenerateLlamaCpp(ctx, cfg, modelName, msgs, buildOptions(cfg, 0), nil, ch)()
+		default:
+			go startGenerate(ctx, host, modelName, msgs, nil, buildOptions(cfg, numCtx), ollamaKeepAlive(cfg), nil, ch)()
 		}
 		var b strings.Builder
 		for res := range ch {

@@ -54,10 +54,13 @@ func (m *model) beginReply(images []string, fresh, withTools bool) tea.Cmd {
 	m.viewport.GotoBottom()
 
 	var gen tea.Cmd
-	if m.isCloud() {
+	switch {
+	case m.isCloud():
 		gen = startGenerateCloud(ctx, m.backend, m.apiKey(), m.cloudBaseURL(), m.models[m.cursor], chatMsgs, thinkPtr, buildOptions(m.config, 0), defs, ch)
-	} else {
-		gen = startGenerate(ctx, m.host, m.models[m.cursor], chatMsgs, thinkPtr, buildOptions(m.config, m.numCtxSetting()), defs, ch)
+	case m.isLlamaCpp():
+		gen = startGenerateLlamaCpp(ctx, m.config, m.models[m.cursor], chatMsgs, buildOptions(m.config, 0), defs, ch)
+	default:
+		gen = startGenerate(ctx, m.host, m.models[m.cursor], chatMsgs, thinkPtr, buildOptions(m.config, m.numCtxSetting()), ollamaKeepAlive(m.config), defs, ch)
 	}
 	return tea.Batch(gen, waitForStream(ch), tickCmd(ch), renderTickCmd(ch))
 }

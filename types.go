@@ -70,12 +70,13 @@ type OllamaChatMsg struct {
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 }
 type OllamaChatReq struct {
-	Model    string                 `json:"model"`
-	Messages []OllamaChatMsg        `json:"messages"`
-	Stream   bool                   `json:"stream"`
-	Think    *bool                  `json:"think,omitempty"`
-	Options  map[string]interface{} `json:"options,omitempty"`
-	Tools    []ToolDef              `json:"tools,omitempty"`
+	Model     string                 `json:"model"`
+	Messages  []OllamaChatMsg        `json:"messages"`
+	Stream    bool                   `json:"stream"`
+	Think     *bool                  `json:"think,omitempty"`
+	KeepAlive string                 `json:"keep_alive,omitempty"`
+	Options   map[string]interface{} `json:"options,omitempty"`
+	Tools     []ToolDef              `json:"tools,omitempty"`
 }
 
 // One streamed line of an /api/chat response.
@@ -207,6 +208,24 @@ type Config struct {
 	// AllowWrites turns on the experimental write_file and edit_file tools
 	// (:writes on). Each change still waits for a y/n answer.
 	AllowWrites bool `json:"allow_writes,omitempty"`
+	// Vulkan is the optional Vulkan preference for a local Ollama server.
+	// Off by default. The server reads OLLAMA_VULKAN only when it starts.
+	Vulkan bool `json:"vulkan,omitempty"`
+	// InstantUnload is the user's own choice for unloading the previous
+	// model when another one is picked. nil means "no choice made": the
+	// automatic default applies (see unload.go).
+	InstantUnload *bool `json:"instant_unload,omitempty"`
+	// ModelIdleTimeoutMinutes is how long Ollama keeps a model loaded after
+	// its last request. 0 means the default of 5 minutes.
+	ModelIdleTimeoutMinutes int `json:"model_idle_timeout_minutes,omitempty"`
+	// llama.cpp backend settings. They are empty/0 until the user sets them.
+	LlamaCppModelsDir  string `json:"llamacpp_models_dir,omitempty"`
+	LlamaCppServerPath string `json:"llamacpp_server_path,omitempty"`
+	LlamaCppPort       int    `json:"llamacpp_port,omitempty"`
+	LlamaCppCtx        int    `json:"llamacpp_ctx,omitempty"` // 0 = server default
+	LlamaCppGPULayers  int    `json:"llamacpp_gpu_layers,omitempty"`
+	// KeepDownloadedGGUF keeps the source GGUF after a verified Ollama import.
+	KeepDownloadedGGUF bool `json:"keep_downloaded_gguf,omitempty"`
 }
 
 // ModelPref is the saved thinking/tools choice for one model.
@@ -252,11 +271,13 @@ const (
 	stateAPIKeys
 	stateError
 	stateExiting
-	stateResume       // "continue the chat saved by the last run?"
-	stateSelectText   // one message, full screen, in plain text, for copying part of it
-	stateSnippets     // saved prompts: insert one into the input box, or manage the list
-	stateApproveWrite // the model asked to change files: y/n before it happens
-	stateAlpaca       // the built-in text editor is open
+	stateResume         // "continue the chat saved by the last run?"
+	stateSelectText     // one message, full screen, in plain text, for copying part of it
+	stateSnippets       // saved prompts: insert one into the input box, or manage the list
+	stateApproveWrite   // the model asked to change files: y/n before it happens
+	stateAlpaca         // the built-in text editor is open
+	stateDownloadSource // Ctrl+E: pick Ollama Library or Hugging Face
+	stateHF             // Hugging Face download screen
 )
 
 // The steps of the "pull a model" screen.

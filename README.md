@@ -1,6 +1,13 @@
 # Vicunia 🦙💻
 
+<<<<<<< HEAD
 > **Rename notice:** Vicunia was formerly named `ollama-tui`.
+=======
+> **Official name:** Vicunia. The project was formerly called Ollama-TUI. The
+> command, config folder, data folder and module path keep the old
+> `ollama-tui` name so existing installs keep working. Ollama is still a
+> supported backend; the rename only changes the client name.
+>>>>>>> 21b79af (llamacpp support and huggingface pull feature)
 
 <p align="center">
   <img src="https://github.com/AMC-official/Vicunia/raw/main/assets/ollama-tui-logo.svg" alt="Vicunia ASCII Icon" width="180" />
@@ -17,7 +24,122 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3"></a>
 </p>
 
+<<<<<<< HEAD
 Vicunia is a fast, keyboard-first terminal client for [Ollama](https://ollama.com/) built entirely in Go. It also talks to **OpenRouter** and **OpenAI**, so one lightweight app covers your local models and the cloud ones. It focuses on responsiveness, native terminal rendering, and a workflow that feels at home in a shell rather than a browser.
+=======
+Vicunia is a fast, keyboard-first terminal client for local and hosted language models, built entirely in Go. It talks to **[Ollama](https://ollama.com/)**, **llama.cpp** (through its local `llama-server`), **OpenRouter** and **OpenAI**, so one lightweight app covers local and cloud models. It focuses on responsiveness, native terminal rendering, and a workflow that feels at home in a shell rather than a browser.
+
+## Backends and model sources
+
+Switch backends with `Ctrl+B` on the model screen. The order is Ollama ->
+llama.cpp -> OpenRouter -> OpenAI -> Ollama. Each backend has its own model
+list; models never move between backends by themselves.
+
+- **Ollama** keeps using its own model store. `Ctrl+P` pulls from the Ollama
+  library. `Ctrl+E` now opens a small chooser: **Ollama Library** or
+  **Hugging Face**.
+- **llama.cpp** lists the `.gguf` files in its own folder
+  (`:cpp-dir`, default `~/.local/share/ollama-tui/models/llamacpp`).
+  `Ctrl+E` offers **Hugging Face** only. A downloaded file becomes a llama.cpp
+  model; it does **not** become an Ollama model.
+- **OpenRouter / OpenAI** keep their cloud model lists and API keys.
+
+### Hugging Face downloads
+
+In Model Explorer press `Ctrl+E`, choose **Hugging Face**, then:
+
+1. type a repository (`owner/name`);
+2. pick one GGUF file (a repository with several never picks one for you);
+3. choose a destination folder (suggested, but editable);
+4. watch the streamed progress; `Esc` cancels and keeps a partial file.
+
+Downloads are streamed to disk (never held in RAM), resume from a `.part`
+file, check free disk space first, and verify the size and SHA-256 from the
+repository's LFS metadata when available. Set `HF_TOKEN` (or
+`HUGGING_FACE_HUB_TOKEN`) for gated repositories.
+
+### Ollama GGUF import
+
+On the Ollama backend the downloaded GGUF is imported with a Modelfile
+(`FROM ./file.gguf`) through `ollama create`. The model name is derived from
+the filename and keeps the `.gguf` extension where Ollama permits it (for
+example `Meta-Llama-3-8B.Q4_K_M.gguf` -> `meta-llama-3-8b.q4_k_m.gguf`).
+
+If the derived name already exists, Vicunia adds a number before the
+extension (`model-2.gguf`) instead of overwriting the existing model. If
+Ollama cannot be reached, the import stops and the GGUF is kept.
+
+After the import, Vicunia checks `/api/tags` for the new model. The source
+GGUF is removed **only** after that check passes and only when
+`:keep-gguf off` (the default). Any failure keeps the file and reports why.
+Vicunia never touches Ollama's internal blobs and never deletes unrelated
+files.
+
+### llama.cpp setup
+
+Install `llama-server` (from llama.cpp) and either put it in `PATH` or set
+`:cpp-server /path/to/llama-server`. Useful commands:
+
+- `:cpp-dir /path/to/ggufs` - model folder (`:llamacpp-dir` also works)
+- `:cpp-port 8080` - local server port
+- `:cpp-gpu 0` - GPU layers (0 = CPU only)
+- `:status` - shows the llama.cpp folder, server and port
+
+llama.cpp runs as a local `llama-server` process with one model at a time.
+Switching model or quitting stops the server Vicunia started. The model list
+is read from the folder only; Vicunia never scans other folders or Ollama's
+store.
+
+The same options are on the **Settings** screen (`Ctrl+O` from the chat): model
+folder (`Ctrl+D` restores the default), llama-server path, port, context size
+and GPU layers. Bad values keep the screen open and say why. These fields are
+separate from Ollama settings; the Ollama context size is not changed.
+
+### Deleting llama.cpp models
+
+On the model screen, `Del` (asks first) or `Shift+Del` deletes a llama.cpp
+model. The path must resolve inside the configured llama.cpp folder; names
+with a path separator are refused. A loaded model is stopped first. If it
+cannot be stopped, the file is not deleted. Ollama storage is never touched.
+
+### Hugging Face token
+
+Gated repositories need a token. Settings has a masked **HF token** field:
+enter a new token to save or replace it, or press `Ctrl+X` to clear it on
+save. The order is: saved token, `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN`.
+
+The token is kept in its own file next to the config (`hf_token`, mode 0600).
+It is not in `config.json` and not in the OS keyring (no extra dependency).
+It is never logged or returned by the API.
+
+## HTTP API (experimental, local only)
+
+The API listens on `127.0.0.1` only and has **no authentication**. It is meant
+for local scripts. The new endpoints share the TUI's own code:
+
+| Endpoint | Method | What it does |
+| --- | --- | --- |
+| `/backends` | GET | Active backend, available backends, llama-server state, busy, download state |
+| `/backend` | POST | Switch backend (`{"backend":"llamacpp"}`); `cancel:true` stops a running reply first |
+| `/llamacpp/models` | GET | List GGUF files and their size/loaded state |
+| `/llamacpp/load` | POST | Select and start `llama-server` for `{"model":"x.gguf"}` |
+| `/llamacpp/unload` | POST | Stop the `llama-server` Vicunia started |
+| `/llamacpp/model` | DELETE | Delete `?model=x.gguf` (same safety checks as the TUI) |
+| `/hf/repo` | POST/GET | Inspect `{"repo":"owner/name"}` and list GGUF files |
+| `/hf/download` | POST | Start `{"repo","file","dest","to_ollama","keep_source"}`; returns a job id |
+| `/hf/status` | GET | One job (`?id=`) or all jobs |
+| `/hf/cancel` | POST | Cancel `?id=` |
+| `/hf/auth` | GET/POST | Token configured/source; set `{"token":"..."}` or `{"clear":true}` |
+
+`/config` accepts the llama.cpp fields as `llamacpp_dir`, `llamacpp_server`,
+`llamacpp_port`, `llamacpp_ctx` and `llamacpp_gpu_layers`. `/status` now also
+reports backend and llama-server state.
+
+`--api` mode uses the same server and endpoints, so it has full parity without
+the TUI. Shutdown stops any `llama-server` Vicunia started.
+
+Live tests run only with a build tag: `go test -tags integration -run TestLiveHF -v`.
+>>>>>>> 21b79af (llamacpp support and huggingface pull feature)
 
 Born out of a desire to ditch heavy Electron apps and web browsers, **Vicunia** provides a sleek, Vim-friendly, fully native chat experience right inside your terminal. Built and tested primarily on Linux and FreeBSD for maximum speed and reliability.
 
@@ -124,7 +246,7 @@ Every tool has a strict JSON schema: each parameter has an explicit type, a desc
 
 File tools never show hidden files or folders (like `.env` or `.ssh`), refuse paths outside the start folder (also through symlinks), and reject binary files. Each answer may use up to 5 rounds of tool calls.
 
-### ✍️ File changes (experimental)
+#### ✍️ File changes (experimental)
 
 These tools change files, so they are **off by default**. Turn them on in the console with `:writes on`.
 
@@ -422,11 +544,14 @@ Type a command and press Enter (the leading `:` is optional, `Up`/`Down` recall 
 | `:set [key value]` | Show or change `temp`, `top_p`, `top_k` or `ctx` (`default` clears one). Saved like the Settings screen, with the same limits |
 | `:system [text]` | Show, set or clear (`:system clear`) the system prompt |
 | `:limits [on\|off]` | Size caps for attachments, files read by tools and calculator expressions. On by default; `:limits off` turns them off for this run, `:limits on` turns them back on, `:limits` alone shows the state |
+| `:vulkan [on\|off]` | Optional Vulkan acceleration for a local Ollama server. Off by default. It saves `OLLAMA_VULKAN=1` or `0` for the next server start; a running server must be restarted. Hardware and Ollama support are checked where possible, and unknown results are reported as unknown |
 | `:writes [on\|off]` | Experimental: let the model create and edit files and folders in the start folder, and move files to `.trash/`. Off by default; every change waits for a `y`. `:writes` alone shows the state |
 | `:models [text]` | List the models, optionally only those containing `text` |
 | `:show [model]` | Details about a model: family, size, quantization, context length, capabilities |
 | `:ps` | Models currently loaded in memory (Ollama) |
 | `:unload [model]` | Free a model from memory (Ollama), all loaded models by default |
+| `:instant-unload [on\|off]` | Unload the previous model when you switch models. Saved. With no argument it shows the effective value and whether it is automatic (chosen from your RAM and the model size) or set by you. It applies to the shared Ollama server, so other applications see it too |
+| `:idle-timeout [minutes]` | How long Ollama keeps a model loaded after its last request, 1 to 1440 minutes (default 5). Saved, and sent as `keep_alive` with Ollama chat requests |
 | `:switch <name>` | Switch to another model (a part of the name is enough) |
 | `:start` | Start the local Ollama server |
 | `:stop` | Stop the reply that is being generated |

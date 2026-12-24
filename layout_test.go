@@ -28,6 +28,12 @@ func screenFitModel(w, h int) model {
 		m.settingInputs[i].SetHeight(1)
 		m.settingInputs[i].SetWidth(10)
 	}
+	for i := range m.llamaInputs {
+		m.llamaInputs[i] = textarea.New()
+		m.llamaInputs[i].SetHeight(1)
+		m.llamaInputs[i].SetWidth(10)
+	}
+	m.hfTokenInput = newHFTokenInput()
 	m.pullInputs[0] = textarea.New()
 	m.pullInputs[0].SetHeight(1)
 	m.pullInputs[1] = textarea.New()

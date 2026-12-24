@@ -18,27 +18,37 @@ import (
 )
 
 type model struct {
-	state         state
-	models        []string
-	cursor        int
-	messages      []ChatMessage
-	selectedMsg   int
-	focusMode     string
-	statusMsg     string
-	statusIsError bool
-	systemPrompt  string
-	config        Config
-	viewport      viewport.Model
-	textarea      textarea.Model
-	promptInput   textarea.Model
-	settingInputs [4]textarea.Model // temperature, top p, top k, context tokens
-	settingFocus  int               // 0 = system prompt, 1-4 = the inputs above
-	fileInput     textarea.Model
-	hostInput     textarea.Model
-	attachments   []Attachment
-	attachCursor  int
-	swapIndex     int
-	host          string
+	state          state
+	models         []string
+	cursor         int
+	messages       []ChatMessage
+	selectedMsg    int
+	focusMode      string
+	statusMsg      string
+	statusIsError  bool
+	systemPrompt   string
+	config         Config
+	viewport       viewport.Model
+	textarea       textarea.Model
+	promptInput    textarea.Model
+	settingInputs  [5]textarea.Model // temperature, top p, top k, context tokens, idle timeout
+	llamaInputs    [5]textarea.Model // llama.cpp: folder, server, port, ctx, GPU layers
+	hfTokenInput   textinput.Model   // new Hugging Face token (masked, blank = keep)
+	hfTokenClear   bool              // Ctrl+X on the token field: clear the saved token
+	settingFocus   int               // 0 = system prompt, 1-4 = inputs, 5 = instant unload, 6 = idle timeout, 7-11 = llama.cpp, 12 = HF token
+	settingsScroll int               // first field line shown when the settings body overflows
+	// instantUnloadDraft is the setting shown on the Settings screen: nil
+	// means automatic. It becomes config.InstantUnload on save.
+	instantUnloadDraft *bool
+	// unloadAfterReply holds a model that must be unloaded once the reply
+	// that is streaming right now has finished.
+	unloadAfterReply string
+	fileInput        textarea.Model
+	hostInput        textarea.Model
+	attachments      []Attachment
+	attachCursor     int
+	swapIndex        int
+	host             string
 
 	// Capability flags
 	supportsVision   bool
@@ -52,138 +62,141 @@ type model struct {
 	// Glamour renderer
 	renderer *glamour.TermRenderer
 
-	ollamaCmd        *exec.Cmd
-	ollamaMissing    bool
-	errText          string
-	err              error
-	streamChan       chan OllamaGenerateRes
-	cancelStream     context.CancelFunc
-	isThinking       bool
-	genStart         time.Time  // when the current reply was requested
-	gotOutput        bool       // true once the model has sent any text
-	pendingCalls     []ToolCall // tools the model asked for during the current reply
-	toolRounds       int        // tool rounds used by the current answer
-	autoScroll       bool
-	isSwitchingModel bool
-	searchMode       bool   // typing a find term in the chat history?
-	searchTerm       string // the last find term
-	searchInput      textinput.Model
-	alpaca           AlpacaModel       // the built-in text editor, when it is open
-	alpacaIndex      int               // attachment the editor works on (-1 = closed)
-	searchHits       []int             // messages that hold the term
-	searchPos        int               // which hit is marked (-1 = none)
-	missedNew        bool              // text arrived while the user reads older messages
-	selectMsgIndex   int               // the message the text view shows
-	selectVP         viewport.Model    // scroll area of the text view
-	selectText       string            // the text the view shows, whole
-	deleteTarget     string            // model waiting for a y/n delete confirmation
-	selectAfterFetch string            // highlight this model after the next model-list refresh
-	pullInputs       [2]textarea.Model // model name, parameters/tag
-	pullFocus        int
-	pullStep         pullPhase
-	pullModel        string // name:tag being pulled
-	pullSize         int64  // total download size from the library check
-	pullFree         int64  // free disk space from the space check
-	pullFreeErr      string // why the free-space check failed ("" if it worked)
-	pullMemFree      int64  // free RAM or GPU memory, for the fit warning (0 = unknown)
-	pullTotal        int64
-	pullDone         int64
-	pullStatus       string
-	pullErr          string
-	pullStart        time.Time
-	pullChan         chan pullEvent
-	pullCancel       context.CancelFunc
-	pullSuccess      bool
-	expInput         textinput.Model // search box of the library explorer
-	expTyping        bool            // typing in the explorer search box?
-	exitState        state           // screen to go back to when the quit is cancelled
-	exitConsole      bool            // the console was open when the quit was asked
-	expDesc          bool            // showing the full description of the marked model?
-	expDescName      string          // model whose description the d screen shows
-	expDescText      string          // that description, whole
-	expDescVP        viewport.Model  // scroll area of the full description screen
-	expPhase         explorerPhase
-	expModels        []explorerModel
-	expCursor        int
-	expQuery         string // last search text, "" = popular list
-	expErr           string
-	expDetailName    string
-	expDetail        *explorerDetail
-	expTagCursor     int
-	expSelRef        string                // name:tag picked in the explorer
-	expSize          int64                 // exact download size from the registry check
-	expFree          int64                 // free disk space, checked before the download
-	expFreeErr       string                // why the free-space check failed ("" if it worked)
-	expMemFree       int64                 // free RAM or GPU memory, for the fit warning (0 = unknown)
-	backend          string                // backendOllama, backendOpenRouter or backendOpenAI
-	ollamaVersion    string                // detected Ollama server version (ollama backend only)
-	ollamaVersionErr error                 // last version detection error
-	cloudInfo        map[string]cloudModel // what we know about the models in the cloud list
-	filter           string                // text the model list is filtered by
-	filterMode       bool                  // typing the filter right now?
-	filterInput      textinput.Model
-	keyInputs        [3]textinput.Model // OpenRouter key, OpenAI key (masked), OpenAI base URL
-	resume           *savedSession      // last chat the app saved, offered at start-up
-	sessionAsked     bool               // the resume question was shown this run
-	keyFocus         int
-	listError        string // why the model list is empty, if loading it failed
-	dirty            bool   // streamed text waits for the next render tick
-	snappedMsg       int    // the selected message we last scrolled into view
-	console          bool   // the console overlay is open
-	consoleVP        viewport.Model
-	consoleIn        textinput.Model
-	consoleLines     []string
-	consoleStyled    []string // the coloured form of consoleLines, kept up to date
-	consoleHist      []string
-	consoleHistPos   int
-	konami           int // progress of a key sequence on the settings screen
-	usagePrompt      int // token counts reported by the servers, this run
-	usageCompletion  int
-	usageReplies     int
-	lastUsage        UsageInfo
-	ccChan           chan OllamaGenerateRes // a one-off :chat prompt from the console
-	ccCancel         context.CancelFunc
-	ccPrompt         string
-	ccText           string
-	ccThinking       string
-	ccStart          time.Time
-	ccFirst          time.Time
-	ccUsage          *UsageInfo
-	ccTokens         []string        // the streamed chunks of the :chat reply, one per token (tokenize.go)
-	plainTokens      bool            // :colors off: no yellow/green token colours
-	seenImages       []imageRef      // where the pictures sent in this run came from (imageview_ui.go)
-	showShortcuts    bool            // the Ctrl+H shortcut cheatsheet is open over the chat
-	shortcutsScroll  int             // first cheatsheet line shown (0 = top)
-	showStats        bool            // CPU / RAM / GPU percentages in the header (Alt+H)
-	compactHinted    bool            // the ":compact" hint was already shown in this chat
-	budgetWarned     bool            // the cost note was already shown in this run
-	approveCalls     []ToolCall      // the tool calls that wait for the user
-	approveChanges   []pendingChange // one row per file the model wants to change
-	approveCursor    int             // the marked row of the file list
-	approveDiff      bool            // one file's change is open, not the list
-	approveScroll    int             // first change line shown under a diff
-	statsGen         int             // identifies the running stats ticker
-	haveStats        bool
-	stats            SystemStats
-	cpuPrev          cpuTimes
-	historyFiles     []string
-	historyCursor    int
-	historyFilter    string          // text that filters the history list ("" = all files)
-	historyFilterIn  textinput.Model // the history filter box
-	historyTyping    bool            // typing in the history filter right now?
-	historyRename    bool            // renaming the marked chat right now?
-	historyConfirm   bool            // delete the marked chat? waiting for y/n
-	historyRenameIn  textinput.Model // the rename box (holds the file name without .json)
-	historyFind      bool            // searching inside the saved chats right now?
-	historyFindIn    textinput.Model // the search box for the text of the chats
-	historyHits      []historyHit    // the chats the last search found
-	snippetCursor    int             // marked snippet in the snippet list
-	snippetTyping    bool            // typing a new snippet right now?
-	snippetConfirm   bool            // delete the marked snippet? waiting for y/n
-	snippetIn        textinput.Model // the snippet text box
-	lastSnippet      string          // the snippet deleted last, put back with u
-	width            int
-	height           int
+	ollamaCmd            *exec.Cmd
+	vulkanAtStart        bool // Vulkan preference used when this run started Ollama
+	ollamaMissing        bool
+	errText              string
+	err                  error
+	streamChan           chan OllamaGenerateRes
+	cancelStream         context.CancelFunc
+	isThinking           bool
+	genStart             time.Time  // when the current reply was requested
+	gotOutput            bool       // true once the model has sent any text
+	pendingCalls         []ToolCall // tools the model asked for during the current reply
+	toolRounds           int        // tool rounds used by the current answer
+	autoScroll           bool
+	isSwitchingModel     bool
+	searchMode           bool   // typing a find term in the chat history?
+	searchTerm           string // the last find term
+	searchInput          textinput.Model
+	alpaca               AlpacaModel       // the built-in text editor, when it is open
+	alpacaIndex          int               // attachment the editor works on (-1 = closed)
+	searchHits           []int             // messages that hold the term
+	searchPos            int               // which hit is marked (-1 = none)
+	missedNew            bool              // text arrived while the user reads older messages
+	selectMsgIndex       int               // the message the text view shows
+	selectVP             viewport.Model    // scroll area of the text view
+	selectText           string            // the text the view shows, whole
+	deleteTarget         string            // model waiting for a y/n delete confirmation
+	selectAfterFetch     string            // highlight this model after the next model-list refresh
+	pullInputs           [2]textarea.Model // model name, parameters/tag
+	pullFocus            int
+	pullStep             pullPhase
+	pullModel            string // name:tag being pulled
+	pullSize             int64  // total download size from the library check
+	pullFree             int64  // free disk space from the space check
+	pullFreeErr          string // why the free-space check failed ("" if it worked)
+	pullMemFree          int64  // free RAM or GPU memory, for the fit warning (0 = unknown)
+	pullTotal            int64
+	pullDone             int64
+	pullStatus           string
+	pullErr              string
+	pullStart            time.Time
+	pullChan             chan pullEvent
+	pullCancel           context.CancelFunc
+	pullSuccess          bool
+	expInput             textinput.Model // search box of the library explorer
+	expTyping            bool            // typing in the explorer search box?
+	exitState            state           // screen to go back to when the quit is cancelled
+	exitConsole          bool            // the console was open when the quit was asked
+	expDesc              bool            // showing the full description of the marked model?
+	expDescName          string          // model whose description the d screen shows
+	expDescText          string          // that description, whole
+	expDescVP            viewport.Model  // scroll area of the full description screen
+	expPhase             explorerPhase
+	expModels            []explorerModel
+	expCursor            int
+	expQuery             string // last search text, "" = popular list
+	expErr               string
+	expDetailName        string
+	expDetail            *explorerDetail
+	expTagCursor         int
+	expSelRef            string                // name:tag picked in the explorer
+	expSize              int64                 // exact download size from the registry check
+	expFree              int64                 // free disk space, checked before the download
+	expFreeErr           string                // why the free-space check failed ("" if it worked)
+	expMemFree           int64                 // free RAM or GPU memory, for the fit warning (0 = unknown)
+	backend              string                // backendOllama, backendLlamaCpp, backendOpenRouter or backendOpenAI
+	ollamaVersion        string                // detected Ollama server version (ollama backend only)
+	ollamaVersionErr     error                 // last version detection error
+	cloudInfo            map[string]cloudModel // what we know about the models in the cloud list
+	filter               string                // text the model list is filtered by
+	filterMode           bool                  // typing the filter right now?
+	filterInput          textinput.Model
+	keyInputs            [3]textinput.Model // OpenRouter key, OpenAI key (masked), OpenAI base URL
+	resume               *savedSession      // last chat the app saved, offered at start-up
+	sessionAsked         bool               // the resume question was shown this run
+	keyFocus             int
+	listError            string // why the model list is empty, if loading it failed
+	dirty                bool   // streamed text waits for the next render tick
+	snappedMsg           int    // the selected message we last scrolled into view
+	console              bool   // the console overlay is open
+	consoleVP            viewport.Model
+	consoleIn            textinput.Model
+	consoleLines         []string
+	consoleStyled        []string // the coloured form of consoleLines, kept up to date
+	consoleHist          []string
+	consoleHistPos       int
+	downloadSourceCursor int       // marked source on the Ctrl+E chooser
+	hf                   hfSession // Hugging Face download screen
+	konami               int       // progress of a key sequence on the settings screen
+	usagePrompt          int       // token counts reported by the servers, this run
+	usageCompletion      int
+	usageReplies         int
+	lastUsage            UsageInfo
+	ccChan               chan OllamaGenerateRes // a one-off :chat prompt from the console
+	ccCancel             context.CancelFunc
+	ccPrompt             string
+	ccText               string
+	ccThinking           string
+	ccStart              time.Time
+	ccFirst              time.Time
+	ccUsage              *UsageInfo
+	ccTokens             []string        // the streamed chunks of the :chat reply, one per token (tokenize.go)
+	plainTokens          bool            // :colors off: no yellow/green token colours
+	seenImages           []imageRef      // where the pictures sent in this run came from (imageview_ui.go)
+	showShortcuts        bool            // the Ctrl+H shortcut cheatsheet is open over the chat
+	shortcutsScroll      int             // first cheatsheet line shown (0 = top)
+	showStats            bool            // CPU / RAM / GPU percentages in the header (Alt+H)
+	compactHinted        bool            // the ":compact" hint was already shown in this chat
+	budgetWarned         bool            // the cost note was already shown in this run
+	approveCalls         []ToolCall      // the tool calls that wait for the user
+	approveChanges       []pendingChange // one row per file the model wants to change
+	approveCursor        int             // the marked row of the file list
+	approveDiff          bool            // one file's change is open, not the list
+	approveScroll        int             // first change line shown under a diff
+	statsGen             int             // identifies the running stats ticker
+	haveStats            bool
+	stats                SystemStats
+	cpuPrev              cpuTimes
+	historyFiles         []string
+	historyCursor        int
+	historyFilter        string          // text that filters the history list ("" = all files)
+	historyFilterIn      textinput.Model // the history filter box
+	historyTyping        bool            // typing in the history filter right now?
+	historyRename        bool            // renaming the marked chat right now?
+	historyConfirm       bool            // delete the marked chat? waiting for y/n
+	historyRenameIn      textinput.Model // the rename box (holds the file name without .json)
+	historyFind          bool            // searching inside the saved chats right now?
+	historyFindIn        textinput.Model // the search box for the text of the chats
+	historyHits          []historyHit    // the chats the last search found
+	snippetCursor        int             // marked snippet in the snippet list
+	snippetTyping        bool            // typing a new snippet right now?
+	snippetConfirm       bool            // delete the marked snippet? waiting for y/n
+	snippetIn            textinput.Model // the snippet text box
+	lastSnippet          string          // the snippet deleted last, put back with u
+	width                int
+	height               int
 
 	// Optimization fields
 	liveBuilder         *strings.Builder
@@ -391,6 +404,9 @@ func (m model) Init() tea.Cmd {
 	}
 	if m.ollamaMissing {
 		return func() tea.Msg { return ollamaMissingMsg{} }
+	}
+	if m.isLlamaCpp() {
+		return fetchLlamaCppModels(m.config)
 	}
 	return fetchModels(m.host)
 }

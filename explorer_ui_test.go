@@ -10,7 +10,13 @@ func TestExplorerSearchAndEscBack(t *testing.T) {
 	m := model{state: stateSelectModel, host: "http://localhost:11434", width: 100, height: 30}
 	m.expInput = newExplorerInput()
 
-	next, cmd := updateExplorer(t, m, keyMsg("ctrl+e"))
+	next, _ := updateExplorer(t, m, keyMsg("ctrl+e"))
+	m = next
+	if m.state != stateDownloadSource {
+		t.Fatalf("ctrl+e: state=%v, want the source chooser", m.state)
+	}
+	// The first source is the Ollama Library.
+	next, cmd := updateExplorer(t, m, keyMsg("enter"))
 	m = next
 	m, _ = updateExplorer(t, m, runExplorerCmd(t, cmd))
 

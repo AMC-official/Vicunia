@@ -48,6 +48,8 @@ func backendLabel(b string) string {
 		return "OpenRouter"
 	case backendOpenAI:
 		return "OpenAI"
+	case backendLlamaCpp:
+		return "llama.cpp (local)"
 	}
 	return "Ollama (local)"
 }
@@ -128,6 +130,9 @@ func (m model) apiKey() string {
 
 // endpointLabel is the short server name shown in the header.
 func (m model) endpointLabel() string {
+	if m.isLlamaCpp() {
+		return fmt.Sprintf("127.0.0.1:%d", llamacppPort(m.config))
+	}
 	switch m.backend {
 	case backendOpenRouter:
 		return "openrouter.ai"
@@ -179,18 +184,26 @@ func (m *model) reloadModels() tea.Cmd {
 	if m.isCloud() {
 		return fetchCloudModels(m.backend, m.apiKey(), m.cloudBaseURL())
 	}
-	return startOllama(m.host)
+	if m.isLlamaCpp() {
+		return fetchLlamaCppModels(m.config)
+	}
+	return startOllama(m.host, m.config)
 }
 
 // switchBackend moves on to the next backend and loads its models.
 func (m *model) switchBackend() tea.Cmd {
+	previous := m.backend
 	switch m.backend {
+	case backendOllama:
+		m.backend = backendLlamaCpp
+	case backendLlamaCpp:
+		m.backend = backendOpenRouter
 	case backendOpenRouter:
 		m.backend = backendOpenAI
 	case backendOpenAI:
 		m.backend = backendOllama
 	default:
-		m.backend = backendOpenRouter
+		m.backend = backendOllama
 	}
 	m.config.Backend = m.backend
 	saveConfig(m.config)
@@ -203,11 +216,20 @@ func (m *model) switchBackend() tea.Cmd {
 	m.filterInput.SetValue("")
 	m.listError = ""
 	m.state = stateLoading
+	// Leaving llama.cpp stops the server this run started, so its memory
+	// is freed. Models on disk are never touched.
+	var stop tea.Cmd
+	if previous == backendLlamaCpp && m.backend != backendLlamaCpp {
+		stop = func() tea.Msg { stopLlamaServer(); return nil }
+	}
 	if m.isCloud() {
-		return fetchCloudModels(m.backend, m.apiKey(), m.cloudBaseURL())
+		return tea.Batch(fetchCloudModels(m.backend, m.apiKey(), m.cloudBaseURL()), stop)
+	}
+	if m.isLlamaCpp() {
+		return fetchLlamaCppModels(m.config)
 	}
 	// Ollama may not be running (we skip starting it when the app opens on a cloud backend).
-	return startOllama(m.host)
+	return tea.Batch(startOllama(m.host, m.config), stop)
 }
 
 func (m *model) localOnlyStatus() tea.Cmd {

@@ -192,10 +192,13 @@ func (m *model) consoleChat(prompt string) tea.Cmd {
 	m.consolePrint(fmt.Sprintf("Asking %s (%s)...", name, backendLabel(m.backend)))
 
 	var gen tea.Cmd
-	if m.isCloud() {
+	switch {
+	case m.isCloud():
 		gen = startGenerateCloud(ctx, m.backend, m.apiKey(), m.cloudBaseURL(), name, msgs, nil, buildOptions(m.config, 0), nil, ch)
-	} else {
-		gen = startGenerate(ctx, m.host, name, msgs, nil, buildOptions(m.config, m.numCtxSetting()), nil, ch)
+	case m.isLlamaCpp():
+		gen = startGenerateLlamaCpp(ctx, m.config, name, msgs, buildOptions(m.config, 0), nil, ch)
+	default:
+		gen = startGenerate(ctx, m.host, name, msgs, nil, buildOptions(m.config, m.numCtxSetting()), ollamaKeepAlive(m.config), nil, ch)
 	}
 	return tea.Batch(gen, waitForConsoleChat(ch))
 }
@@ -310,7 +313,7 @@ func (m *model) finishConsoleChat() {
 }
 
 // consoleStart starts the local Ollama server (like launching Ollama-TUI would).
-func consoleStart(host string) tea.Cmd {
+func consoleStart(host string, cfg Config) tea.Cmd {
 	return func() tea.Msg {
 		if host != defaultHost {
 			return consoleStartedMsg{lines: []string{"✗ I can only start a server on this computer (the current host is " + host + ")."}}
@@ -322,7 +325,7 @@ func consoleStart(host string) tea.Cmd {
 		if err != nil {
 			return consoleStartedMsg{lines: []string{"✗ The ollama command was not found in your PATH. Install Ollama first."}}
 		}
-		cmd := exec.Command(path, "serve")
+		cmd := ollamaServeCommand(path, cfg)
 		if err := cmd.Start(); err != nil {
 			return consoleStartedMsg{lines: []string{"✗ Could not start Ollama: " + err.Error()}}
 		}

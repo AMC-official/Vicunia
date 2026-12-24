@@ -10,12 +10,14 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
 
 func main() {
 	hostFlag := flag.String("host", defaultHost, "Ollama server URL")
+	versionFlag := flag.Bool("version", false, "print the version and exit")
 	apiFlag := flag.Bool("api", false, "start in experimental HTTP API mode")
 	apiPortFlag := flag.Int("api-port", 11435, "port for --api mode")
 	consoleFlag := flag.Bool("console", false, "start in console mode (commands such as :status, :tokens, :ps)")
@@ -23,11 +25,11 @@ func main() {
 	promptFlag := flag.String("prompt", "", "one question: print the answer and exit (implies --once)")
 	modelFlag := flag.String("model", "", "model to use with --once / --prompt (default: the last model of the backend)")
 	backendFlag := flag.String("backend", "", "backend for --once / --prompt: ollama, openrouter or openai")
-	versionFlag := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+
 	if *versionFlag {
-		fmt.Println("ollama-tui", Version)
-		return
+		fmt.Println(versionOutput())
+		os.Exit(0)
 	}
 
 	cfg := loadConfig()
@@ -35,13 +37,13 @@ func main() {
 	writesEnabled.Store(cfg.AllowWrites)
 	migrateLegacyChats()
 	backend := cfg.Backend
-	if backend != backendOpenRouter && backend != backendOpenAI {
+	if backend != backendOpenRouter && backend != backendOpenAI && backend != backendLlamaCpp {
 		backend = backendOllama
 	}
 	if *backendFlag != "" {
 		b := strings.ToLower(strings.TrimSpace(*backendFlag))
-		if b != backendOllama && b != backendOpenRouter && b != backendOpenAI {
-			fmt.Fprintf(os.Stderr, "ollama-tui: unknown backend %q. Use ollama, openrouter or openai.\n", *backendFlag)
+		if b != backendOllama && b != backendOpenRouter && b != backendOpenAI && b != backendLlamaCpp {
+			fmt.Fprintf(os.Stderr, "ollama-tui: unknown backend %q. Use ollama, llamacpp, openrouter or openai.\n", *backendFlag)
 			os.Exit(2)
 		}
 		backend = b
@@ -81,7 +83,7 @@ func main() {
 	ollamaMissing := false
 	if backend == backendOllama && host == defaultHost && !ollamaReachable(host) {
 		if path, err := exec.LookPath("ollama"); err == nil {
-			cmd := exec.Command(path, "serve")
+			cmd := ollamaServeCommand(path, cfg)
 			if err := cmd.Start(); err == nil {
 				ollamaCmd = cmd
 				// Wait (up to ~5s) for it to come up instead of a blind sleep.
@@ -137,8 +139,8 @@ func main() {
 		t.ShowLineNumbers = false
 		pInputs[i] = t
 	}
-	var sInputs [4]textarea.Model
-	placeholders := [4]string{"model default", "model default", "model default", "Ollama default"}
+	var sInputs [5]textarea.Model
+	placeholders := [5]string{"model default", "model default", "model default", "Ollama default", strconv.Itoa(defaultIdleTimeoutMinutes) + " minutes"}
 	for i := range sInputs {
 		t := textarea.New()
 		t.Placeholder = placeholders[i]
@@ -148,6 +150,18 @@ func main() {
 		t.ShowLineNumbers = false
 		sInputs[i] = t
 	}
+	var lInputs [5]textarea.Model
+	llamaPlaceholders := [5]string{"blank = default folder", "blank = from PATH", "8080", "0 = server default", "0 = CPU only"}
+	for i := range lInputs {
+		t := textarea.New()
+		t.Placeholder = llamaPlaceholders[i]
+		t.Prompt = "┃ "
+		t.CharLimit = 300
+		t.SetHeight(1)
+		t.ShowLineNumbers = false
+		lInputs[i] = t
+	}
+
 	fi := textarea.New()
 	fi.Placeholder = "/path/to/your/file.pdf or image.png"
 	fi.Prompt = "┃ "
@@ -207,6 +221,8 @@ func main() {
 		textarea:            ta,
 		promptInput:         pi,
 		settingInputs:       sInputs,
+		llamaInputs:         lInputs,
+		hfTokenInput:        newHFTokenInput(),
 		pullInputs:          pInputs,
 		fileInput:           fi,
 		hostInput:           hi,
@@ -237,6 +253,8 @@ func main() {
 		renderer:            r,
 		ollamaCmd:           ollamaCmd,
 		ollamaMissing:       ollamaMissing,
+		vulkanAtStart:       cfg.Vulkan,
+		hf:                  newHFSession(),
 	}
 
 	if *consoleFlag {

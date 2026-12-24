@@ -27,6 +27,14 @@ type GPUStat struct {
 	MemTotal uint64
 }
 
+// SystemStats is one reading shared by :top and the Alt+H monitor. All sizes
+// are bytes; percentages are always computed from these bytes, never from the
+// formatted text.
+//
+// MemUsed is memory that cannot be reused without paging or swapping. On Linux
+// that is MemTotal-MemAvailable. On FreeBSD it is active+wired pages: cached,
+// inactive, laundry and free pages can all be reused, so they are not counted
+// as used. Both definitions try to answer the same question.
 type SystemStats struct {
 	CPU       float64 // percent, -1 if unknown
 	Cores     int
@@ -64,8 +72,12 @@ func (m *model) toggleStats() tea.Cmd {
 	m.statsGen++ // timers of an earlier switch-on stop by themselves
 	if !m.showStats {
 		m.haveStats = false
+		m.cpuPrev = cpuTimes{} // do not average over the hidden time next time
 		return nil
 	}
+	// Start a fresh window: a CPU delta from a reading taken minutes or hours
+	// ago would be an average over that whole gap, not a current measurement.
+	m.cpuPrev = cpuTimes{}
 	return collectStatsCmd(m.cpuPrev, m.statsGen)
 }
 
@@ -88,6 +100,8 @@ func readUint(path string) (uint64, bool) {
 // readSystemStats reads CPU, memory, swap and (optionally) GPU load. The CPU
 // percentage needs the previous reading; the new one is returned for next time.
 func readSystemStats(prev cpuTimes, withGPU bool) (SystemStats, cpuTimes) {
+	// runtime.NumCPU is the number of logical CPUs available to this process
+	// (Go uses hw.ncpu on FreeBSD), not physical cores.
 	s := SystemStats{CPU: -1, Cores: runtime.NumCPU()}
 	var cur cpuTimes
 
@@ -102,15 +116,20 @@ func readSystemStats(prev cpuTimes, withGPU bool) (SystemStats, cpuTimes) {
 			s.MemTotal, s.MemUsed, s.SwapTotal, s.SwapUsed = parseMeminfo(string(b))
 		}
 	case "freebsd":
+		// kern.cp_time is the sum of all CPUs: user, nice, sys, intr, idle.
+		// It is read with -n, so the output is just the five numbers.
 		if out, err := runCmd("sysctl", "-n", "kern.cp_time"); err == nil {
 			if t, ok := parseCPTime(out); ok {
 				cur = t
 			}
 		}
-		if out, err := runCmd("sysctl", "-n", "hw.physmem", "hw.pagesize", "vm.stats.vm.v_free_count", "vm.stats.vm.v_inactive_count"); err == nil {
+		// Named output ("name: value") so the order of the values never
+		// matters. The error is ignored on purpose: sysctl still prints the
+		// names it knows when one is missing.
+		if out, _ := runCmd("sysctl", "hw.physmem", "hw.pagesize", "vm.stats.vm.v_page_count", "vm.stats.vm.v_active_count", "vm.stats.vm.v_wire_count"); out != "" {
 			s.MemTotal, s.MemUsed = parseFreeBSDMemory(out)
 		}
-		if out, err := runCmd("swapinfo", "-k"); err == nil {
+		if out, _ := runCmd("swapinfo", "-k"); out != "" {
 			s.SwapTotal, s.SwapUsed = parseSwapinfo(out)
 		}
 	default:
@@ -232,8 +251,8 @@ func parseCPTime(out string) (cpuTimes, bool) {
 
 // cpuPercent is how busy the CPU was between two readings (-1 if it cannot be told).
 func cpuPercent(prev, cur cpuTimes) float64 {
-	if cur.total <= prev.total || cur.idle < prev.idle {
-		return -1
+	if prev.total == 0 || cur.total <= prev.total || cur.idle < prev.idle {
+		return -1 // first sample, no time passed, or counters went backwards
 	}
 	dt := float64(cur.total - prev.total)
 	di := float64(cur.idle - prev.idle)
@@ -247,24 +266,55 @@ func cpuPercent(prev, cur cpuTimes) float64 {
 	return p
 }
 
-// parseFreeBSDMemory reads four numbers: physmem, page size, free pages, inactive pages.
+// parseFreeBSDMemory reads `sysctl` output with "name: value" lines.
+//
+// FreeBSD page classes are free, active, inactive, laundry, wired and (on some
+// versions) cache. Active pages are in use by userland, wired pages are in use
+// by the kernel. Inactive, laundry, cache and free pages can all be reused, so
+// only active+wired counts as used. Counting cache or laundry as used, or
+// subtracting only free+inactive from the total, overstates real memory use.
+//
+// The total is the VM's managed memory (v_page_count*pagesize), not hw.physmem:
+// physmem also includes firmware-reserved pages that are not in any queue, so
+// using it as the total would make that reserved memory look available.
+// hw.physmem is only a fallback when the page count is not readable.
 func parseFreeBSDMemory(out string) (total, used uint64) {
-	f := strings.Fields(out)
-	if len(f) < 4 {
+	vals := map[string]uint64{}
+	for _, line := range strings.Split(out, "\n") {
+		name, rest, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(rest)
+		if len(fields) == 0 {
+			continue
+		}
+		n, err := strconv.ParseUint(fields[0], 10, 64)
+		if err != nil {
+			continue
+		}
+		vals[strings.TrimSpace(name)] = n
+	}
+	page := vals["hw.pagesize"]
+	if page == 0 {
 		return 0, 0
 	}
-	n := make([]uint64, 4)
-	for i := range n {
-		v, err := strconv.ParseUint(f[i], 10, 64)
-		if err != nil {
-			return 0, 0
-		}
-		n[i] = v
+	if pages := vals["vm.stats.vm.v_page_count"]; pages > 0 {
+		total = pages * page
+	} else {
+		total = vals["hw.physmem"]
 	}
-	total = n[0]
-	reclaimable := (n[2] + n[3]) * n[1] // free and inactive pages can be used right away
-	if total > reclaimable {
-		used = total - reclaimable
+	if total == 0 {
+		return 0, 0
+	}
+	active, activeOK := vals["vm.stats.vm.v_active_count"]
+	wire, wireOK := vals["vm.stats.vm.v_wire_count"]
+	if !activeOK || !wireOK {
+		return 0, 0 // do not guess: an unknown used value is worse than none
+	}
+	used = (active + wire) * page
+	if used > total {
+		used = total
 	}
 	return total, used
 }
@@ -342,13 +392,15 @@ func (s SystemStats) Lines(barWidth int) []string {
 	} else {
 		lines = append(lines, "  CPU   not available (or measuring)")
 	}
+	// Stats use IEC units (GiB), like free(1), top(1) and system monitors do;
+	// the rest of the app keeps decimal units for file sizes.
 	if s.MemTotal > 0 {
-		lines = append(lines, row("RAM", float64(s.MemUsed)/float64(s.MemTotal), humanBytes(int64(s.MemUsed))+" / "+humanBytes(int64(s.MemTotal))))
+		lines = append(lines, row("RAM", float64(s.MemUsed)/float64(s.MemTotal), humanIBytes(int64(s.MemUsed))+" / "+humanIBytes(int64(s.MemTotal))))
 	} else {
 		lines = append(lines, "  RAM   not available")
 	}
 	if s.SwapTotal > 0 {
-		lines = append(lines, row("Swap", float64(s.SwapUsed)/float64(s.SwapTotal), humanBytes(int64(s.SwapUsed))+" / "+humanBytes(int64(s.SwapTotal))))
+		lines = append(lines, row("Swap", float64(s.SwapUsed)/float64(s.SwapTotal), humanIBytes(int64(s.SwapUsed))+" / "+humanIBytes(int64(s.SwapTotal))))
 	} else {
 		lines = append(lines, "  Swap  none")
 	}

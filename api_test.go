@@ -3,10 +3,61 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"strings"
 	"testing"
 )
+
+func TestAPIVersionEndpoint(t *testing.T) {
+	srv := newTestAPIServer()
+	req := httptest.NewRequest(http.MethodGet, "/api/version", nil)
+	rr := httptest.NewRecorder()
+	srv.routes().ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("code %d", rr.Code)
+	}
+	if got := rr.Header().Get("X-Ollama-TUI-Version"); got != Version {
+		t.Fatalf("header = %q, want %q", got, Version)
+	}
+	var got map[string]interface{}
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["name"] != "ollama-tui" {
+		t.Fatalf("name = %v", got["name"])
+	}
+	if got["version"] != Version {
+		t.Fatalf("version = %v", got["version"])
+	}
+	if got["api_version"] != float64(1) {
+		t.Fatalf("api_version = %v", got["api_version"])
+	}
+}
+
+func TestAPIVersionHeaderOnAllResponses(t *testing.T) {
+	srv := newTestAPIServer()
+	req := httptest.NewRequest(http.MethodGet, "/status", nil)
+	rr := httptest.NewRecorder()
+	srv.routes().ServeHTTP(rr, req)
+	if rr.Header().Get("X-Ollama-TUI-Version") != Version {
+		t.Fatalf("header = %q", rr.Header().Get("X-Ollama-TUI-Version"))
+	}
+}
+
+func TestAPIVersionInStatus(t *testing.T) {
+	srv := newTestAPIServer()
+	req := httptest.NewRequest(http.MethodGet, "/status", nil)
+	rr := httptest.NewRecorder()
+	srv.handleStatus(rr, req)
+	var got map[string]interface{}
+	json.Unmarshal(rr.Body.Bytes(), &got)
+	if got["version"] != Version {
+		t.Fatalf("status version = %v", got["version"])
+	}
+}
 
 func TestAPIEventJSONRoundTrip(t *testing.T) {
 	ev := apiEvent{Type: "token", Text: "hello"}
@@ -369,5 +420,241 @@ func TestAPIConfigIgnoredOnCloud(t *testing.T) {
 	tr, _ = res["top_k"].(map[string]interface{})
 	if tr["status"] != "ignored" {
 		t.Fatalf("top_k not ignored on openai: %+v", tr)
+	}
+}
+
+// A cloud backend without a key must fail with a normal error event and
+// leave the engine usable: switching to Ollama afterwards must succeed.
+func TestAPICloudErrorThenOllamaSuccess(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("OPENROUTER_API_KEY", "")
+
+	ollama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"models":[{"name":"local:1b"}]}`)
+		case "/api/show":
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"capabilities":["completion"],"model_info":{}}`)
+		case "/api/chat":
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			io.WriteString(w, `{"message":{"role":"assistant","content":"Ollama says hi"},"done":true}`+"\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ollama.Close()
+
+	srv := newTestAPIServer()
+	srv.m.host = ollama.URL
+	defer func() { writesEnabled.Store(false) }()
+
+	post := func(path string, body map[string]interface{}) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
+		rr := httptest.NewRecorder()
+		switch path {
+		case "/config":
+			srv.handleConfig(rr, req)
+		case "/chat":
+			srv.handleChat(rr, req)
+		}
+		return rr
+	}
+
+	// 1. Switch to OpenAI without a key: no crash, stale Ollama model cleared.
+	rr := post("/config", map[string]interface{}{"backend": "openai"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("config openai code %d: %s", rr.Code, rr.Body.String())
+	}
+	var st map[string]interface{}
+	if err := json.Unmarshal(rr.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st["backend"] != "openai" {
+		t.Fatalf("backend = %v", st["backend"])
+	}
+	if st["openai_key_set"] == true {
+		t.Fatalf("key unexpectedly set")
+	}
+
+	// 2. Chat fails with an error event, then done. No panic.
+	rr = post("/chat", map[string]interface{}{"prompt": "hello without key"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("chat openai code %d: %s", rr.Code, rr.Body.String())
+	}
+	body := rr.Body.String()
+	if !strings.Contains(body, `"type":"error"`) || !strings.Contains(body, "No OpenAI API key") {
+		t.Fatalf("missing error event: %s", body)
+	}
+	if !strings.Contains(body, `"type":"done"`) {
+		t.Fatalf("missing done event: %s", body)
+	}
+
+	// 3. Switch to Ollama and chat: normal success.
+	rr = post("/config", map[string]interface{}{"backend": "ollama"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("config ollama code %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = post("/chat", map[string]interface{}{"prompt": "hello ollama"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("chat ollama code %d: %s", rr.Code, rr.Body.String())
+	}
+	body = rr.Body.String()
+	if !strings.Contains(body, "Ollama says hi") {
+		t.Fatalf("missing ollama token: %s", body)
+	}
+	if !strings.Contains(body, `"type":"done"`) {
+		t.Fatalf("missing done event: %s", body)
+	}
+}
+
+func TestAPIVulkanDefaultsOff(t *testing.T) {
+	mockVulkan(t, true, true, true, "unknown", nil)
+	srv := newTestAPIServer()
+	req := httptest.NewRequest(http.MethodGet, "/vulkan", nil)
+	rr := httptest.NewRecorder()
+	srv.handleVulkan(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("code %d: %s", rr.Code, rr.Body.String())
+	}
+	var got map[string]interface{}
+	json.Unmarshal(rr.Body.Bytes(), &got)
+	if got["enabled"] != false || got["preference"] != false {
+		t.Fatalf("Vulkan must default to off: %+v", got)
+	}
+	if got["ollama_env"] != "OLLAMA_VULKAN=0" {
+		t.Fatalf("ollama_env = %v", got["ollama_env"])
+	}
+}
+
+func TestAPIVulkanEnableDisableAndPersist(t *testing.T) {
+	isolate(t)
+	mockVulkan(t, true, true, true, "unknown", nil)
+	srv := newTestAPIServer()
+
+	postVulkan := func(body map[string]interface{}) map[string]interface{} {
+		b, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, "/vulkan", bytes.NewReader(b))
+		rr := httptest.NewRecorder()
+		srv.handleVulkan(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("code %d: %s", rr.Code, rr.Body.String())
+		}
+		var got map[string]interface{}
+		json.Unmarshal(rr.Body.Bytes(), &got)
+		return got
+	}
+
+	got := postVulkan(map[string]interface{}{"enabled": true})
+	if got["enabled"] != true {
+		t.Fatalf("enable failed: %+v", got)
+	}
+	if got["restart_required"] != true {
+		t.Fatalf("enable must report a pending restart: %+v", got)
+	}
+	if got["server_vulkan_confirmed"] != false {
+		t.Fatalf("the API must not claim confirmed usage: %+v", got)
+	}
+	if cfg := loadConfig(); !cfg.Vulkan {
+		t.Fatal("enabled preference was not saved")
+	}
+
+	// Camel reads the same saved preference through /status and /vulkan.
+	req := httptest.NewRequest(http.MethodGet, "/status", nil)
+	rr := httptest.NewRecorder()
+	srv.handleStatus(rr, req)
+	var status map[string]interface{}
+	json.Unmarshal(rr.Body.Bytes(), &status)
+	if status["vulkan"] != true || status["vulkan_preference"] != true {
+		t.Fatalf("status does not show Vulkan: %+v", status)
+	}
+	if _, ok := status["vulkan_state"].(map[string]interface{}); !ok {
+		t.Fatalf("status lacks vulkan_state: %+v", status)
+	}
+
+	got = postVulkan(map[string]interface{}{"vulkan": false})
+	if got["enabled"] != false {
+		t.Fatalf("disable failed: %+v", got)
+	}
+	if cfg := loadConfig(); cfg.Vulkan {
+		t.Fatal("disabled preference was not saved")
+	}
+}
+
+func TestAPIConfigVulkan(t *testing.T) {
+	isolate(t)
+	mockVulkan(t, true, true, true, "unknown", nil)
+	srv := newTestAPIServer()
+	b, _ := json.Marshal(map[string]interface{}{"vulkan": true})
+	req := httptest.NewRequest(http.MethodPost, "/config", bytes.NewReader(b))
+	rr := httptest.NewRecorder()
+	srv.handleConfig(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("code %d: %s", rr.Code, rr.Body.String())
+	}
+	var got map[string]interface{}
+	json.Unmarshal(rr.Body.Bytes(), &got)
+	res, _ := got["results"].(map[string]interface{})
+	vr, _ := res["vulkan"].(map[string]interface{})
+	if vr["status"] != "applied" || srv.m.config.Vulkan != true {
+		t.Fatalf("vulkan config result = %+v config=%+v", vr, srv.m.config)
+	}
+	if cfg := loadConfig(); !cfg.Vulkan {
+		t.Fatal("config change was not saved")
+	}
+}
+
+func TestAPIVulkanExternalServerIsNotReportedAsChanged(t *testing.T) {
+	isolate(t)
+	mockVulkan(t, true, true, true, "unknown", nil)
+	srv := newTestAPIServer()
+	srv.ollamaCmd = nil // an Ollama server we did not start
+	b, _ := json.Marshal(map[string]interface{}{"enabled": true})
+	req := httptest.NewRequest(http.MethodPost, "/vulkan", bytes.NewReader(b))
+	rr := httptest.NewRecorder()
+	srv.handleVulkan(rr, req)
+	var got map[string]interface{}
+	json.Unmarshal(rr.Body.Bytes(), &got)
+	if got["server_managed"] != false || got["server_vulkan_confirmed"] != false {
+		t.Fatalf("external server was misreported: %+v", got)
+	}
+	if !strings.Contains(got["server_configuration"].(string), "external") {
+		t.Fatalf("server_configuration = %v", got["server_configuration"])
+	}
+	if got["restart_required"] != true {
+		t.Fatalf("external server must ask for a restart: %+v", got)
+	}
+}
+
+func TestAPIVulkanManagedRestartState(t *testing.T) {
+	isolate(t)
+	mockVulkan(t, true, true, true, "unknown", nil)
+	srv := newTestAPIServer()
+	srv.ollamaCmd = &exec.Cmd{}
+	srv.vulkanAtStart = true
+	srv.m.config.Vulkan = true
+	payload := srv.vulkanPayload()
+	if payload["restart_required"] != false {
+		t.Fatalf("no restart should be pending: %+v", payload)
+	}
+	srv.m.config.Vulkan = false
+	payload = srv.vulkanPayload()
+	if payload["restart_required"] != true {
+		t.Fatalf("a change must need a restart: %+v", payload)
+	}
+}
+
+func TestAPIVulkanInvalidRequest(t *testing.T) {
+	srv := newTestAPIServer()
+	for _, body := range []string{`{}`, `{"enabled":"yes"}`, `not json`} {
+		req := httptest.NewRequest(http.MethodPost, "/vulkan", strings.NewReader(body))
+		rr := httptest.NewRecorder()
+		srv.handleVulkan(rr, req)
+		if rr.Code != http.StatusBadRequest {
+			t.Errorf("body %q: code %d", body, rr.Code)
+		}
 	}
 }

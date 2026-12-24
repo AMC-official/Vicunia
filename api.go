@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -36,6 +37,14 @@ type apiServer struct {
 	busy    bool
 	busyGen int // which generation owns busy
 	genID   int // changes when the history is replaced (/new, /session/load)
+
+	// Vulkan: the preference is ours, the running server is not. Keep the
+	// starting value so the API can report whether a restart is pending.
+	ollamaCmd     *exec.Cmd
+	vulkanAtStart bool
+	vulkanDiag    *vulkanDiagnostics
+
+	hfJobs *hfJobStore
 }
 
 type apiApproveReq struct {
@@ -80,6 +89,10 @@ func runAPI(cfg Config, host, backend, modelFlag string, port int, ollamaCmd *ex
 				m.cloudInfo[cm.ID] = cm
 			}
 		}
+	} else if m.isLlamaCpp() {
+		if msg, ok := fetchLlamaCppModels(m.config)().(modelsFetchedMsg); ok {
+			m.models = msg.models
+		}
 	} else {
 		if msg, ok := fetchModels(host)().(modelsFetchedMsg); ok {
 			m.models = msg.models
@@ -109,14 +122,17 @@ func runAPI(cfg Config, host, backend, modelFlag string, port int, ollamaCmd *ex
 	}
 
 	// Detect the Ollama server version (Ollama backend only).
-	if !m.isCloud() {
+	if m.isOllama() {
 		m.detectOllamaVersion()
 	}
 
 	// Capabilities for the chosen model.
-	if m.isCloud() {
+	switch {
+	case m.isCloud():
 		m.applyCaps(m.cloudCaps(m.currentModelName()))
-	} else if m.currentModelName() != "(none)" {
+	case m.isLlamaCpp():
+		m.applyCaps(modelCapabilitiesMsg{})
+	case m.currentModelName() != "(none)":
 		if msg, ok := fetchCapabilities(host, m.currentModelName())().(modelCapabilitiesMsg); ok {
 			m.applyCaps(msg)
 		}
@@ -126,13 +142,16 @@ func runAPI(cfg Config, host, backend, modelFlag string, port int, ollamaCmd *ex
 	}
 
 	srv := &apiServer{
-		m:         m,
-		approveCh: make(chan apiApproveReq, 1),
+		m:             m,
+		approveCh:     make(chan apiApproveReq, 1),
+		ollamaCmd:     ollamaCmd,
+		vulkanAtStart: cfg.Vulkan,
+		hfJobs:        newHFJobStore(),
 	}
 	srv.withToolsNext = srv.m.useTools && srv.m.supportsTools
 
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	fmt.Printf("Ollama-TUI API listening on http://127.0.0.1:%d (experimental).\n", port)
+	fmt.Printf("Vicunia (ollama-tui) API listening on http://127.0.0.1:%d (experimental, local only).\n", port)
 
 	httpSrv := &http.Server{Addr: addr, Handler: srv.routes()}
 	go func() {
@@ -147,6 +166,7 @@ func runAPI(cfg Config, host, backend, modelFlag string, port int, ollamaCmd *ex
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	httpSrv.Shutdown(ctx)
+	stopLlamaServer()
 	return 0
 }
 
@@ -161,7 +181,185 @@ func (a *apiServer) routes() http.Handler {
 	mux.HandleFunc("/session/load", a.handleSessionLoad)
 	mux.HandleFunc("/truncate", a.handleTruncate)
 	mux.HandleFunc("/approve", a.handleApprove)
-	return withVersionHeader(mux)
+	mux.HandleFunc("/vulkan", a.handleVulkan)
+	mux.HandleFunc("/memory", a.handleMemory)
+	mux.HandleFunc("/backends", a.handleBackends)
+	mux.HandleFunc("/backend", a.handleBackend)
+	mux.HandleFunc("/llamacpp/models", a.handleLlamaModels)
+	mux.HandleFunc("/llamacpp/load", a.handleLlamaLoad)
+	mux.HandleFunc("/llamacpp/unload", a.handleLlamaUnload)
+	mux.HandleFunc("/llamacpp/model", a.handleLlamaModel)
+	mux.HandleFunc("/hf/repo", a.handleHFRepo)
+	mux.HandleFunc("/hf/download", a.handleHFDownload)
+	mux.HandleFunc("/hf/status", a.handleHFStatus)
+	mux.HandleFunc("/hf/cancel", a.handleHFCancel)
+	mux.HandleFunc("/hf/auth", a.handleHFAuth)
+	mux.HandleFunc("/api/version", a.handleAPIVersion)
+	// Report the app version on every response.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Ollama-TUI-Version", Version)
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (a *apiServer) handleAPIVersion(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, map[string]interface{}{
+		"name":        "ollama-tui",
+		"version":     Version,
+		"api_version": 1,
+	})
+}
+
+// refreshVulkanDiagnostics runs the checks again after the preference changes.
+// Call it with a.mu held, or on a server that no other request uses yet.
+func (a *apiServer) refreshVulkanDiagnostics() {
+	d := checkVulkanDiagnostics(a.m.ollamaVersion, a.m.ollamaVersionErr)
+	a.vulkanDiag = &d
+}
+
+// vulkanPayload is the shared view for the console and Camel. It separates
+// the saved preference, the server we control, and confirmed usage.
+func (a *apiServer) vulkanPayload() map[string]interface{} {
+	if a.vulkanDiag == nil {
+		a.refreshVulkanDiagnostics()
+	}
+	managed := a.ollamaCmd != nil
+	restart := vulkanRestartRequired(a.m.config.Vulkan, a.vulkanAtStart)
+	serverConfig := "external (not controlled by ollama-tui)"
+	if managed {
+		serverConfig = "managed by ollama-tui"
+	}
+	return map[string]interface{}{
+		"enabled":                 a.m.config.Vulkan,
+		"preference":              a.m.config.Vulkan,
+		"requested":               a.m.config.Vulkan,
+		"ollama_env":              "OLLAMA_VULKAN=" + vulkanEnvValue(a.m.config.Vulkan),
+		"restart_required":        restart,
+		"server_managed":          managed,
+		"server_configuration":    serverConfig,
+		"server_vulkan_confirmed": false,
+		"diagnostics":             a.vulkanDiag,
+		"available":               a.vulkanDiag.Available,
+		"verified":                a.vulkanDiag.Verified,
+		"error":                   a.vulkanDiag.Error,
+		"warnings":                a.vulkanDiag.Warnings,
+	}
+}
+
+// memoryPayload is the shared view of the two model memory settings for the
+// console, the Settings screen and Camel. It separates the effective value
+// from the saved override, so a GUI can tell them apart.
+func (a *apiServer) memoryPayload() map[string]interface{} {
+	on, auto, reason := a.m.instantUnloadState()
+	preference := "auto"
+	if a.m.config.InstantUnload != nil {
+		preference = onOffText(*a.m.config.InstantUnload)
+	}
+	return map[string]interface{}{
+		"instant_unload":                  on,
+		"instant_unload_effective":        on,
+		"instant_unload_automatic":        auto,
+		"instant_unload_preference":       preference,
+		"instant_unload_manual":           !auto,
+		"instant_unload_reason":           reason,
+		"idle_timeout_minutes":            idleTimeoutMinutes(a.m.config),
+		"idle_timeout_configured_minutes": a.m.config.ModelIdleTimeoutMinutes,
+		"idle_timeout_default_minutes":    defaultIdleTimeoutMinutes,
+		"idle_timeout_min_minutes":        minIdleTimeoutMinutes,
+		"idle_timeout_max_minutes":        maxIdleTimeoutMinutes,
+		"keep_alive":                      ollamaKeepAlive(a.m.config),
+		"backend":                         a.m.backend,
+		"applies_to":                      "ollama",
+		"shared_server_warning":           instantUnloadShareNote,
+	}
+}
+
+// handleMemory lets Camel read and change the same settings as :instant-unload
+// and :idle-timeout. Both are saved through saveConfig.
+func (a *apiServer) handleMemory(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		writeJSON(w, a.memoryPayload())
+	case http.MethodPost:
+		var req struct {
+			InstantUnload *bool `json:"instant_unload"`
+			Enabled       *bool `json:"enabled"`
+			IdleTimeout   *int  `json:"idle_timeout_minutes"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		value := req.InstantUnload
+		if value == nil {
+			value = req.Enabled
+		}
+		a.mu.Lock()
+		if value != nil {
+			on := *value
+			a.m.config.InstantUnload = &on
+		}
+		if req.IdleTimeout != nil {
+			if !validIdleTimeout(*req.IdleTimeout) {
+				a.mu.Unlock()
+				http.Error(w, idleTimeoutRangeError, http.StatusBadRequest)
+				return
+			}
+			a.m.config.ModelIdleTimeoutMinutes = *req.IdleTimeout
+		}
+		a.mu.Unlock()
+		a.mu.Lock()
+		saveConfig(a.m.config)
+		payload := a.memoryPayload()
+		a.mu.Unlock()
+		payload["status"] = "ok"
+		writeJSON(w, payload)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// handleVulkan lets Camel read and change the same preference as :vulkan.
+func (a *apiServer) handleVulkan(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		writeJSON(w, a.vulkanPayload())
+	case http.MethodPost:
+		var req struct {
+			Enabled *bool `json:"enabled"`
+			Vulkan  *bool `json:"vulkan"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		value := req.Enabled
+		if value == nil {
+			value = req.Vulkan
+		}
+		if value == nil {
+			http.Error(w, "enabled (true or false) is required", http.StatusBadRequest)
+			return
+		}
+		a.mu.Lock()
+		a.m.config.Vulkan = *value
+		a.refreshVulkanDiagnostics()
+		saveConfig(a.m.config)
+		payload := a.vulkanPayload()
+		a.mu.Unlock()
+		payload["status"] = "ok"
+		writeJSON(w, payload)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
 }
 
 // keySet reports whether a cloud backend has a key, from the config file or
@@ -203,8 +401,30 @@ func (a *apiServer) statusPayload() map[string]interface{} {
 	if a.m.supportsVision {
 		caps = append(caps, "vision")
 	}
+	vulkanState := a.vulkanPayload()
+	memoryState := a.memoryPayload()
 	return map[string]interface{}{
+		"memory_state":              memoryState,
+		"instant_unload":            memoryState["instant_unload"],
+		"instant_unload_automatic":  memoryState["instant_unload_automatic"],
+		"instant_unload_preference": memoryState["instant_unload_preference"],
+		"idle_timeout_minutes":      memoryState["idle_timeout_minutes"],
+		"keep_alive":                memoryState["keep_alive"],
+		"version":                   Version,
+		"vulkan":                    a.m.config.Vulkan,
+		"vulkan_enabled":            a.m.config.Vulkan,
+		"vulkan_preference":         a.m.config.Vulkan,
+		"vulkan_restart_required":   vulkanState["restart_required"],
+		"vulkan_managed_server":     vulkanState["server_managed"],
+		"vulkan_diagnostics":        vulkanState["diagnostics"],
+		"vulkan_state":              vulkanState,
 		"backend":                   a.m.backend,
+		"available_backends":        localBackends,
+		"backend_state":             a.backendPayloadLocked(),
+		"llama_server_running":      llamaCppServerRunning(),
+		"llama_loaded_model":        filepath.Base(llamaCppLoadedModel()),
+		"download_in_progress":      a.downloadCount() > 0,
+		"downloads_active":          a.downloadCount(),
 		"model":                     a.m.currentModelName(),
 		"thinking":                  a.m.useThinking,
 		"tools":                     a.m.useTools,
@@ -213,7 +433,6 @@ func (a *apiServer) statusPayload() map[string]interface{} {
 		"context_percent":           pct,
 		"context_window":            a.m.effectiveCtx(),
 		"context_limit":             a.m.effectiveCtx(),
-		"version":                   Version,
 		"ollama_version":            a.m.ollamaVersion,
 		"server_version":            a.m.ollamaVersion,
 		"detected_version":          a.m.ollamaVersion,
@@ -264,6 +483,8 @@ func (a *apiServer) statusPayload() map[string]interface{} {
 			"context_tokens":         a.m.config.NumCtx,
 			"num_ctx":                a.m.config.NumCtx,
 			"context_window_setting": a.m.config.NumCtx,
+			"instant_unload":         memoryState["instant_unload"],
+			"idle_timeout_minutes":   memoryState["idle_timeout_minutes"],
 		},
 		"temperature": temp,
 		"top_p":       topP,
@@ -321,6 +542,14 @@ func (a *apiServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 		ContextWindowSet *int     `json:"context_window_setting"`
 		NumCtx           *int     `json:"num_ctx"`
 		Ctx              *int     `json:"ctx"`
+		Vulkan           *bool    `json:"vulkan"`
+		InstantUnload    *bool    `json:"instant_unload"`
+		IdleTimeout      *int     `json:"idle_timeout_minutes"`
+		LlamaCppDir      *string  `json:"llamacpp_dir"`
+		LlamaCppServer   *string  `json:"llamacpp_server"`
+		LlamaCppPort     *int     `json:"llamacpp_port"`
+		LlamaCppCtx      *int     `json:"llamacpp_ctx"`
+		LlamaCppGPU      *int     `json:"llamacpp_gpu_layers"`
 	}
 	if len(bytes.TrimSpace(bodyBytes)) > 0 {
 		if err := json.Unmarshal(bodyBytes, &req); err != nil {
@@ -380,12 +609,16 @@ func (a *apiServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 			record("backend", "ignored", nil, "null is not a valid backend; left unchanged")
 		} else {
 			b := strings.ToLower(strings.TrimSpace(*req.Backend))
-			if b == backendOllama || b == backendOpenRouter || b == backendOpenAI {
+			if b == backendOllama || b == backendLlamaCpp || b == backendOpenRouter || b == backendOpenAI {
+				if a.m.backend == backendLlamaCpp && b != backendLlamaCpp {
+					stopLlamaServer()
+				}
 				a.m.backend = b
+				a.m.config.Backend = b
 				backendChanged = true
 				record("backend", "applied", b, "")
 			} else {
-				record("backend", "rejected", nil, "backend must be ollama, openrouter or openai")
+				record("backend", "rejected", nil, "backend must be ollama, llamacpp, openrouter or openai")
 			}
 		}
 	}
@@ -478,6 +711,9 @@ func (a *apiServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 					a.m.applyCaps(a.m.cloudCaps(a.m.currentModelName()))
 				}
 			}
+		} else if a.m.backend == backendLlamaCpp {
+			a.m.models, _ = listLlamaCppModels(llamacppModelsDir(a.m.config))
+			a.m.cursor = 0
 		} else {
 			if msg, ok := fetchModels(a.m.host)().(modelsFetchedMsg); ok {
 				a.m.models = msg.models
@@ -487,6 +723,8 @@ func (a *apiServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+
+	prevModel := a.m.currentModelName()
 
 	// Model.
 	if present("model") {
@@ -509,15 +747,34 @@ func (a *apiServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 					a.m.models = append([]string{name}, a.m.models...)
 					a.m.cursor = 0
 				}
-				if a.m.isCloud() {
+				switch {
+				case a.m.isCloud():
 					a.m.applyCaps(a.m.cloudCaps(a.m.currentModelName()))
-				} else {
+				case a.m.isLlamaCpp():
+					a.m.applyCaps(modelCapabilitiesMsg{model: a.m.currentModelName()})
+				default:
 					if msg, ok := fetchCapabilities(a.m.host, a.m.currentModelName())().(modelCapabilitiesMsg); ok {
 						a.m.applyCaps(msg)
 					}
 				}
 				a.m.rememberModel(a.m.currentModelName())
 				record("model", "applied", name, "")
+				// Instant unload: free the model the user left behind. A reply
+				// that is still streaming is never cut off; its unload waits.
+				if next := a.m.currentModelName(); a.m.isOllama() && prevModel != "" && prevModel != "(none)" && prevModel != next {
+					if on, _, _ := a.m.instantUnloadState(); on {
+						if a.m.isThinking {
+							a.m.unloadAfterReply = prevModel
+							record("unload_previous_model", "ignored", prevModel, "a reply is being generated: the model is unloaded when it finishes")
+						} else if detail, ok := unloadModelNow(a.m.host, prevModel); ok && detail == "" {
+							record("unload_previous_model", "applied", prevModel, "")
+						} else if ok {
+							record("unload_previous_model", "ignored", prevModel, detail)
+						} else {
+							record("unload_previous_model", "rejected", prevModel, detail)
+						}
+					}
+				}
 			}
 		} else {
 			record("model", "rejected", nil, "invalid value")
@@ -553,6 +810,54 @@ func (a *apiServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			record("tools", "rejected", nil, "invalid value")
+		}
+	}
+
+	// Vulkan preference. The running server is not touched.
+	if present("vulkan") {
+		if isNull("vulkan") {
+			record("vulkan", "ignored", a.m.config.Vulkan, "null is not a valid boolean; left unchanged")
+		} else if req.Vulkan != nil {
+			a.m.config.Vulkan = *req.Vulkan
+			a.refreshVulkanDiagnostics()
+			record("vulkan", "applied", *req.Vulkan, "")
+		} else {
+			record("vulkan", "rejected", nil, "invalid value")
+		}
+	}
+
+	// Instant unload preference. null means the automatic default.
+	if present("instant_unload") {
+		if isNull("instant_unload") {
+			a.m.config.InstantUnload = nil
+			resetInstantUnloadCache()
+			_, auto, why := a.m.instantUnloadState()
+			record("instant_unload", "applied", nil, "reset to the automatic default: "+why)
+			results["instant_unload"]["automatic"] = auto
+		} else if req.InstantUnload != nil {
+			v := *req.InstantUnload
+			a.m.config.InstantUnload = &v
+			resetInstantUnloadCache()
+			record("instant_unload", "applied", v, "")
+		} else {
+			record("instant_unload", "rejected", nil, "instant_unload must be true, false or null")
+		}
+	}
+
+	// Model idle timeout, in minutes.
+	if present("idle_timeout_minutes") {
+		if isNull("idle_timeout_minutes") {
+			a.m.config.ModelIdleTimeoutMinutes = 0
+			record("idle_timeout_minutes", "applied", defaultIdleTimeoutMinutes, "reset to the default")
+		} else if req.IdleTimeout != nil {
+			if validIdleTimeout(*req.IdleTimeout) {
+				a.m.config.ModelIdleTimeoutMinutes = *req.IdleTimeout
+				record("idle_timeout_minutes", "applied", *req.IdleTimeout, "")
+			} else {
+				record("idle_timeout_minutes", "rejected", nil, idleTimeoutRangeError)
+			}
+		} else {
+			record("idle_timeout_minutes", "rejected", nil, "idle_timeout_minutes must be a whole number, 1 to 1440")
 		}
 	}
 
@@ -769,6 +1074,83 @@ func (a *apiServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			record(field, "rejected", nil, "invalid value")
+		}
+	}
+
+	// llama.cpp settings (separate from Ollama).
+	if present("llamacpp_dir") {
+		if isNull("llamacpp_dir") {
+			a.m.config.LlamaCppModelsDir = ""
+			record("llamacpp_dir", "applied", "", "")
+		} else if req.LlamaCppDir != nil {
+			if d, err := validateLlamaDir(*req.LlamaCppDir); err != nil {
+				record("llamacpp_dir", "rejected", nil, err.Error())
+			} else {
+				a.m.config.LlamaCppModelsDir = d
+				record("llamacpp_dir", "applied", d, "")
+			}
+		} else {
+			record("llamacpp_dir", "rejected", nil, "invalid value")
+		}
+	}
+	if present("llamacpp_server") {
+		if isNull("llamacpp_server") {
+			a.m.config.LlamaCppServerPath = ""
+			record("llamacpp_server", "applied", "", "")
+		} else if req.LlamaCppServer != nil {
+			if path, err := validateLlamaServer(*req.LlamaCppServer); err != nil {
+				record("llamacpp_server", "rejected", nil, err.Error())
+			} else {
+				a.m.config.LlamaCppServerPath = path
+				record("llamacpp_server", "applied", path, "")
+			}
+		} else {
+			record("llamacpp_server", "rejected", nil, "invalid value")
+		}
+	}
+	if present("llamacpp_port") {
+		if isNull("llamacpp_port") {
+			a.m.config.LlamaCppPort = 0
+			record("llamacpp_port", "applied", llamacppPort(a.m.config), "reset to the default")
+		} else if req.LlamaCppPort != nil {
+			if err := llamaCppPortUsable(*req.LlamaCppPort, a.m.config); err != nil {
+				record("llamacpp_port", "rejected", nil, err.Error())
+			} else {
+				a.m.config.LlamaCppPort = *req.LlamaCppPort
+				record("llamacpp_port", "applied", *req.LlamaCppPort, "")
+			}
+		} else {
+			record("llamacpp_port", "rejected", nil, "invalid value")
+		}
+	}
+	if present("llamacpp_ctx") {
+		if isNull("llamacpp_ctx") {
+			a.m.config.LlamaCppCtx = 0
+			record("llamacpp_ctx", "applied", 0, "reset to the server default")
+		} else if req.LlamaCppCtx != nil {
+			if err := validateLlamaCtx(*req.LlamaCppCtx); err != nil {
+				record("llamacpp_ctx", "rejected", nil, err.Error())
+			} else {
+				a.m.config.LlamaCppCtx = *req.LlamaCppCtx
+				record("llamacpp_ctx", "applied", *req.LlamaCppCtx, "")
+			}
+		} else {
+			record("llamacpp_ctx", "rejected", nil, "invalid value")
+		}
+	}
+	if present("llamacpp_gpu_layers") {
+		if isNull("llamacpp_gpu_layers") {
+			a.m.config.LlamaCppGPULayers = 0
+			record("llamacpp_gpu_layers", "applied", 0, "reset to CPU only")
+		} else if req.LlamaCppGPU != nil {
+			if err := validateLlamaGPULayers(*req.LlamaCppGPU); err != nil {
+				record("llamacpp_gpu_layers", "rejected", nil, err.Error())
+			} else {
+				a.m.config.LlamaCppGPULayers = *req.LlamaCppGPU
+				record("llamacpp_gpu_layers", "applied", *req.LlamaCppGPU, "")
+			}
+		} else {
+			record("llamacpp_gpu_layers", "rejected", nil, "invalid value")
 		}
 	}
 
@@ -1015,9 +1397,12 @@ func (a *apiServer) handleSessionLoad(w http.ResponseWriter, r *http.Request) {
 					a.m.models = append([]string{name}, a.m.models...)
 					a.m.cursor = 0
 				}
-				if a.m.isCloud() {
+				switch {
+				case a.m.isCloud():
 					a.m.applyCaps(a.m.cloudCaps(a.m.currentModelName()))
-				} else {
+				case a.m.isLlamaCpp():
+					a.m.applyCaps(modelCapabilitiesMsg{model: a.m.currentModelName()})
+				default:
 					if msg, ok := fetchCapabilities(a.m.host, a.m.currentModelName())().(modelCapabilitiesMsg); ok {
 						a.m.applyCaps(msg)
 					}
@@ -1248,6 +1633,9 @@ func (a *apiServer) runChatReply(ctx context.Context, prompt string, contextText
 		apiKey := a.m.apiKey()
 		cloudBase := a.m.cloudBaseURL()
 		opts := buildOptions(a.m.config, a.m.numCtxSetting())
+		keepAlive := ollamaKeepAlive(a.m.config)
+		cfg := a.m.config
+		isLlamaCpp := a.m.isLlamaCpp()
 		a.mu.Unlock()
 
 		ch := make(chan OllamaGenerateRes)
@@ -1255,10 +1643,13 @@ func (a *apiServer) runChatReply(ctx context.Context, prompt string, contextText
 		a.m.streamChan = ch
 		a.mu.Unlock()
 
-		if isCloud {
+		switch {
+		case isCloud:
 			go startGenerateCloud(ctx2, backend, apiKey, cloudBase, modelName, chatMsgs, thinkPtr, opts, defs, ch)()
-		} else {
-			go startGenerate(ctx2, host, modelName, chatMsgs, thinkPtr, opts, defs, ch)()
+		case isLlamaCpp:
+			go startGenerateLlamaCpp(ctx2, cfg, modelName, chatMsgs, opts, defs, ch)()
+		default:
+			go startGenerate(ctx2, host, modelName, chatMsgs, thinkPtr, opts, keepAlive, defs, ch)()
 		}
 
 		for res := range ch {
@@ -1310,6 +1701,11 @@ func (a *apiServer) runChatReply(ctx context.Context, prompt string, contextText
 		a.m.streamChan = nil
 		pending := a.m.pendingCalls
 		a.m.pendingCalls = nil
+		// A model that had to wait for this reply is unloaded now.
+		unloadName := a.m.unloadAfterReply
+		a.m.unloadAfterReply = ""
+		unloadHost := a.m.host
+		unloadLocal := !a.m.isCloud()
 		cancelled := ctx2.Err() != nil
 		if cancelled {
 			if last := len(a.m.messages) - 1; last >= 0 && a.m.messages[last].Role == "AI" {
@@ -1318,6 +1714,10 @@ func (a *apiServer) runChatReply(ctx context.Context, prompt string, contextText
 			}
 		}
 		a.mu.Unlock()
+
+		if unloadName != "" && unloadLocal {
+			go unloadModelNow(unloadHost, unloadName)
+		}
 
 		if cancelled {
 			emit(apiEvent{Type: "done"})

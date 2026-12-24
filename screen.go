@@ -40,7 +40,7 @@ type ollamaStartedMsg struct {
 
 // startOllama makes sure a local Ollama server is answering, starting one if
 // it is not (only for the default local address).
-func startOllama(host string) tea.Cmd {
+func startOllama(host string, cfg Config) tea.Cmd {
 	return func() tea.Msg {
 		if host != defaultHost || ollamaReachable(host) {
 			return ollamaStartedMsg{}
@@ -49,7 +49,7 @@ func startOllama(host string) tea.Cmd {
 		if err != nil {
 			return ollamaStartedMsg{missing: true}
 		}
-		cmd := exec.Command(path, "serve")
+		cmd := ollamaServeCommand(path, cfg)
 		if err := cmd.Start(); err != nil {
 			return ollamaStartedMsg{}
 		}

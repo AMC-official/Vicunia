@@ -1,15 +1,11 @@
 package main
 
-import "net/http"
+// Version is the Vicunia release version. It is the single source of truth:
+// -ldflags "-X main.Version=..." can override it at build time.
+var Version = "2.1.0"
 
-// Version is the app version. Release builds set it from the git tag with
-// -ldflags "-X main.Version=...", so there is one source of truth.
-var Version = "2.0.1"
-
-// withVersionHeader adds X-Ollama-TUI-Version to every API response.
-func withVersionHeader(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Ollama-TUI-Version", Version)
-		next.ServeHTTP(w, r)
-	})
+// versionOutput is the text printed by --version. The command name stays
+// "ollama-tui" so existing scripts that call it keep working.
+func versionOutput() string {
+	return "ollama-tui " + Version + " (" + appName + ")"
 }

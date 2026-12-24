@@ -184,6 +184,11 @@ func (m model) shortcutsSections() [][]string {
 		{"Ctrl+G or :", "open console"},
 		{"Esc / Ctrl+G", "close console"},
 		{":help", "console commands"},
+		{":vulkan on|off", "optional Vulkan acceleration"},
+		{":instant-unload on|off", "unload the previous model on a switch"},
+		{":idle-timeout <min>", "how long Ollama keeps a model loaded"},
+		{":cpp-dir <path>", "llama.cpp model folder"},
+		{":keep-gguf on|off", "keep the GGUF after an Ollama import"},
 		{"↑/↓", "command history"},
 		{"PgUp/PgDn", "scroll"},
 	}
@@ -322,7 +327,7 @@ func (m model) shortcutsView() string {
 		boxMax = 3
 	}
 	title := aiLabelStyle.Render("Keyboard Shortcuts")
-	footer := grayText("Esc/Ctrl+H close")
+	footer := grayText("Esc/Ctrl+H close  •  ollama-tui " + Version)
 	rows := append([]string{title, ""}, shown...)
 	rows = append(rows, "", footer)
 	if len(rows) > boxMax {
@@ -669,24 +674,115 @@ func (m model) View() string {
 			}
 		}
 
+		// Instant unload: a toggle, not a text field. It shows the draft value
+		// and says when the automatic default picked it.
+		unloadValue := "on"
+		switch {
+		case m.instantUnloadDraft == nil:
+			unloadValue = "automatic"
+		case !*m.instantUnloadDraft:
+			unloadValue = "off"
+		}
+		toggleRow := label(5, "Instant unload") + " (" + unloadValue + ")" + grayText(" ←/→")
+
+		idleName := fmt.Sprintf("Idle timeout (min, %d-%d) ", minIdleTimeoutMinutes, maxIdleTimeoutMinutes)
+		idleRow := lipgloss.JoinHorizontal(lipgloss.Top, label(6, idleName), m.settingInputs[4].View())
+		if m.pageInnerWidth() < 36 {
+			idleRow = lipgloss.JoinVertical(lipgloss.Left, label(6, idleName), m.settingInputs[4].View())
+		}
+
+		if compact {
+			// The descriptions do not fit on a short window; the fields stay.
+			rows = append(rows, toggleRow, idleRow)
+		} else {
+			rows = append(rows, toggleRow,
+				grayText("  Immediately unload the previous model when switching models. Useful for devices with limited memory."),
+				grayText("  This affects the shared Ollama server, not only Ollama-TUI."),
+				idleRow,
+				grayText("  How long Ollama keeps a model loaded after its last request."))
+		}
+
+		// llama.cpp settings. They are separate from Ollama and only used
+		// by the llama.cpp backend.
+		if !compact {
+			rows = append(rows, "", grayText("llama.cpp backend (separate from Ollama)"))
+		}
+		llamaNames := [5]string{
+			"Model folder (blank = default)",
+			"llama-server (blank = PATH)",
+			"Port (default 8080)",
+			"Context tokens (0 = default)",
+			"GPU layers (0 = CPU)",
+		}
+		for i, name := range llamaNames {
+			if m.pageInnerWidth() < 36 {
+				rows = append(rows, label(i+7, name), m.llamaInputs[i].View())
+			} else {
+				rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, label(i+7, fmt.Sprintf("%-28s", name)), m.llamaInputs[i].View()))
+			}
+		}
+		if !compact {
+			rows = append(rows, grayText("  Ctrl+D on the model folder restores the default. GPU layers are -ngl; 0 means CPU only."))
+		}
+
+		tokStatus := "not set"
+		if hfTokenConfigured() {
+			tokStatus = "set (" + hfTokenSource() + ")"
+		}
+		if m.hfTokenClear {
+			tokStatus = "will be cleared"
+		}
+		if m.pageInnerWidth() < 36 {
+			rows = append(rows, label(12, "HF token"), m.hfTokenInput.View())
+		} else {
+			rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, label(12, fmt.Sprintf("%-28s", "HF token (new)")), m.hfTokenInput.View()))
+		}
+		if !compact {
+			rows = append(rows, grayText("  "+tokStatus+". Enter a new token to replace it; Ctrl+X clears it on save."),
+				grayText("  "+hfTokenStorageNote()))
+		}
+
 		note := "Leave a field blank to use the model's default."
 		if m.modelMaxCtx > 0 {
 			note += fmt.Sprintf(" This model supports up to %d context tokens.", m.modelMaxCtx)
 		}
+		helpText := keyHelp([][2]string{
+			{"Tab/Shift+Tab", "switch field"}, {"Enter", "next (saves on last)"}, {"PgUp/PgDn", "scroll"},
+			{"Ctrl+S", "save"}, {"Ctrl+G", "console"}, {"Esc", "cancel"},
+		}, m.pageInnerWidth())
+		var tail []string
 		if compact {
-			rows = append(rows, grayText(note), keyHelp([][2]string{
-				{"Tab/Shift+Tab", "switch field"}, {"Enter", "next (saves on last)"}, {"Ctrl+S", "save"},
-				{"Ctrl+G", "console"}, {"Esc", "cancel"},
-			}, m.pageInnerWidth()))
+			tail = []string{helpText}
 		} else {
-			rows = append(rows, "", grayText(note), "", keyHelp([][2]string{
-				{"Tab/Shift+Tab", "switch field"}, {"Enter", "next (saves on last)"}, {"Ctrl+S", "save"},
-				{"Ctrl+G", "console"}, {"Esc", "cancel"},
-			}, m.pageInnerWidth()))
+			tail = []string{"", grayText(note), "", helpText}
 		}
 		if sl := m.statusLine(); sl != "" {
-			rows = append(rows, "", sl)
+			tail = append(tail, "", sl)
 		}
+		// Window the fields when they do not fit: the help and status stay
+		// at the bottom, PgUp/PgDn move the rest.
+		body := strings.Split(strings.Join(rows, "\n"), "\n")
+		avail := m.pageInnerHeight() - lipgloss.Height(strings.Join(tail, "\n")) - 1
+		if avail < 3 {
+			avail = 3
+		}
+		offset := m.settingsScroll
+		if maxOff := len(body) - avail; offset > maxOff {
+			offset = maxOff
+		}
+		if offset < 0 {
+			offset = 0
+		}
+		if offset > 0 {
+			body = append([]string{grayText(fmt.Sprintf("(%d lines above, PgUp)", offset))}, body[offset:]...)
+			if avail > 1 {
+				avail--
+			}
+		}
+		if len(body) > avail {
+			body = append(body[:avail], grayText("(more below, PgDn)"))
+		}
+		rows = append(body, tail...)
 		return m.clampToWindow(m.pageStyle().Render(lipgloss.JoinVertical(lipgloss.Left, rows...)))
 	}
 
@@ -753,6 +849,12 @@ func (m model) View() string {
 	if m.state == stateExplorer {
 		return m.explorerScreen()
 	}
+	if m.state == stateDownloadSource {
+		return m.downloadSourceScreen()
+	}
+	if m.state == stateHF {
+		return m.hfScreen()
+	}
 	if m.state == stateSnippets {
 		return m.snippetScreen()
 	}
@@ -797,6 +899,8 @@ func (m model) View() string {
 			}
 		case m.isCloud():
 			title += "(no models found)\n"
+		case m.isLlamaCpp():
+			title += grayText("No llama.cpp models yet - press Ctrl+E to download a GGUF.") + "\n"
 		default:
 			title += "(no models installed)\n"
 		}
@@ -807,12 +911,15 @@ func (m model) View() string {
 			{"Ctrl+B", "backend"}, {"Ctrl+R", "reload"}, {"/", "filter"},
 			{":", "console"}, {"Enter", "chat"},
 		}
-		if m.isCloud() {
+		switch {
+		case m.isCloud():
 			helpPairs = append(helpPairs, [2]string{"Ctrl+K", "API keys"})
-		} else {
+		case m.isLlamaCpp():
+			helpPairs = append(helpPairs, [2]string{"Ctrl+E", "download GGUF"})
+		default:
 			helpPairs = append(helpPairs,
 				[2]string{"Ctrl+H", "host"}, [2]string{"Ctrl+P", "pull"},
-				[2]string{"Ctrl+E", "library"}, [2]string{"Del", "delete"})
+				[2]string{"Ctrl+E", "download"}, [2]string{"Del", "delete"})
 		}
 		title += "\n" + keyHelp(helpPairs, m.pageInnerWidth())
 		return m.clampToWindow(m.pageStyle().Render(title))

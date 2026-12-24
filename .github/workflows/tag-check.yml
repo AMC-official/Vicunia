@@ -1,0 +1,38 @@
+name: tag-check
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check tag and changelog
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Check tag matches Version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(grep -oE 'var Version = "[^"]+"' version.go | sed -E 's/.*"([^"]+)"/\1/')
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$version" != "$tag" ]; then
+            echo "Version ($version) does not match tag ($tag)" >&2
+            exit 1
+          fi
+
+      - name: Check CHANGELOG has section
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          if ! grep -qF "## [$tag]" CHANGELOG.md; then
+            echo "CHANGELOG.md has no section for $tag" >&2
+            exit 1
+          fi
