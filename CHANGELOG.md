@@ -6,6 +6,8 @@ and the versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-24
+
 ### Fixed
 
 - FreeBSD: RAM use no longer counts the UFS buffer cache or the reclaimable part of the ZFS ARC.

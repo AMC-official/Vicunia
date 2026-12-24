@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -25,10 +29,6 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Check formatting
-        shell: bash
-        run: test -z "$(gofmt -l .)"
-
       - name: Build
         run: go build ./...
 
@@ -48,7 +48,12 @@ jobs:
           go-version-file: go.mod
 
       - name: Check formatting
-        run: test -z "$(gofmt -l .)"
+        run: |
+          files="$(gofmt -l .)"
+          if [ -n "$files" ]; then
+            printf '%s\n' "$files"
+            exit 1
+          fi
 
       - name: Vet
         run: go vet ./...
